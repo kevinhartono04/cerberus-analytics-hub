@@ -385,6 +385,42 @@ html[data-theme="dark"] :where(.bg-cobalt:hover, .hover\:bg-cobalt\/90:hover) {
   background-color: #0054d6;
 }
 
+/* The sidebar changes the query panel width independently of the viewport. */
+.readiness-query {
+  container: readiness-query / inline-size;
+}
+
+.readiness-query-controls {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.readiness-query-actions {
+  grid-column: 1 / -1;
+}
+
+@container readiness-query (min-width: 32rem) {
+  .readiness-query-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container readiness-query (min-width: 48rem) {
+  .readiness-query-controls {
+    grid-template-columns: minmax(0, 1fr) 130px 160px minmax(220px, 300px);
+  }
+}
+
+@container readiness-query (min-width: 66rem) {
+  .readiness-query-controls {
+    grid-template-columns: minmax(0, 1fr) 130px 160px 300px auto;
+  }
+
+  .readiness-query-actions {
+    grid-column: auto;
+    margin-top: 23px;
+  }
+}
+
 /* Ludios Sense uses the same theme surfaces as the readiness dashboards. */
 .sense-panel {
   box-shadow: 0 4px 6px -4px rgb(29 40 73 / 0.04), 0 12px 30px -18px rgb(56 44 115 / 0.2);

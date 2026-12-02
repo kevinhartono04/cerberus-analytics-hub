@@ -1323,7 +1323,7 @@ export default function TechLaunchDashboard() {
             {accessError}
           </section>
         ) : (
-        <form onSubmit={submit} className="mb-[22px] rounded-[14px] border border-line/70 bg-surface-card p-4 shadow-soft">
+        <form onSubmit={submit} className="readiness-query mb-[22px] rounded-[14px] border border-line/70 bg-surface-card p-4 shadow-soft">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-line/60 pb-4">
             <div>
               <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-500">Query setup</div>
@@ -1350,7 +1350,7 @@ export default function TechLaunchDashboard() {
               </button>
             </div>
           </div>
-          <div className="grid items-start gap-[14px] md:grid-cols-2 xl:grid-cols-[minmax(150px,1fr)_130px_160px_300px_auto_auto]">
+          <div className="readiness-query-controls grid items-start gap-[14px]">
             <FilterDropdown
               label="App"
               value={filters.appName as Filters["appName"]}
@@ -1470,23 +1470,25 @@ export default function TechLaunchDashboard() {
               endDate={filters.endDate}
               onChange={(range) => updateFilters(range)}
             />
-            <button
-              type="submit"
-              disabled={!canRunReadiness}
-              className="focus-ring mt-[27px] inline-flex h-[42px] items-center justify-center gap-2 rounded-[9px] bg-cobalt px-[18px] text-sm font-semibold text-white shadow-[0_8px_22px_-8px_#3d82ff] hover:bg-cobalt/90 disabled:opacity-60"
-            >
-              {isLoading ? <LoadingSpinner /> : <Activity className="h-4 w-4" />}
-              {isLoading ? "Running" : "Run"}
-            </button>
-            <button
-              type="button"
-              disabled={!canRunReadiness}
-              onClick={() => void loadReadiness(true)}
-              className="focus-ring mt-[27px] inline-flex h-[42px] items-center justify-center gap-2 rounded-[9px] border border-line/70 bg-surface-raised px-4 text-sm font-semibold text-text-muted hover:bg-surface-hover disabled:opacity-60"
-            >
-              {isLoading ? <LoadingSpinner /> : <RefreshCw className="h-4 w-4" />}
-              Refresh
-            </button>
+            <div className="readiness-query-actions flex flex-wrap justify-end gap-[14px]">
+              <button
+                type="submit"
+                disabled={!canRunReadiness}
+                className="focus-ring inline-flex h-[42px] items-center justify-center gap-2 rounded-[9px] bg-cobalt px-[18px] text-sm font-semibold text-white shadow-[0_8px_22px_-8px_#3d82ff] hover:bg-cobalt/90 disabled:opacity-60"
+              >
+                {isLoading ? <LoadingSpinner /> : <Activity className="h-4 w-4" />}
+                {isLoading ? "Running" : "Run"}
+              </button>
+              <button
+                type="button"
+                disabled={!canRunReadiness}
+                onClick={() => void loadReadiness(true)}
+                className="focus-ring inline-flex h-[42px] items-center justify-center gap-2 rounded-[9px] border border-line/70 bg-surface-raised px-4 text-sm font-semibold text-text-muted hover:bg-surface-hover disabled:opacity-60"
+              >
+                {isLoading ? <LoadingSpinner /> : <RefreshCw className="h-4 w-4" />}
+                Refresh
+              </button>
+            </div>
           </div>
           {pendingJobs.length ? <div role="status" className={`mt-4 rounded-lg border px-3 py-2 text-xs ${slowQuery ? "border-amber/40 bg-amber/10 text-amber" : "border-cobalt/30 bg-cobalt/10 text-slate-300"}`}>
             <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{slowQuery ? "Slow Count query — still running" : "Count query running"}</span><div className="flex items-center gap-2"><span className="font-mono">Elapsed: {formatElapsedTime(queryElapsedMs)}</span><button type="button" onClick={stopWaitingForJobs} title="Stops polling in this dashboard; the Count job may continue running." className="focus-ring inline-flex items-center gap-1 rounded border border-rose/45 bg-rose/10 px-2 py-1 text-[11px] font-semibold text-rose hover:bg-rose/20"><X className="h-3.5 w-3.5" aria-hidden="true" />Stop waiting</button></div></div>
