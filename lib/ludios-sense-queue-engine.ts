@@ -1,7 +1,8 @@
+import {mergeSignalOrigins,trackSenseSignals} from "./ludios-sense-recheck";
 import {senseDiscoveryCategory,senseDiscoveryVersion} from "./ludios-sense-discovery";
 import {SenseTransferGuard,SENSE_STEP_LIMIT} from "./ludios-sense-guard";
 import {createHash,randomUUID} from "node:crypto";
-import {aggregateSenseHistory,classifySense,evaluateSense,senseRuleVersion,shiftDate,validDownloads} from "./ludios-sense-detection";
+import {aggregateSenseHistory,classifySense,evaluateSense,legacySenseRuleVersion,senseRuleVersion,shiftDate,validDownloads} from "./ludios-sense-detection";
 import {historyWindows,mergeCountryHistory,mergeHistoryWindows,requiredHistoryWeeks} from "./ludios-sense-history";
 import {safeSenseIconUrl} from "./ludios-sense-icons";
 import {limitSenseStepReads,measureSenseTransfer,senseReadBytes} from "./ludios-sense-transfer";
@@ -38,7 +39,7 @@ export class SenseQueueEngine {
     const source=await this.store.subsetSource(filters,senseRuleVersion);
     if(deriveOnly&&!source)return null;
     const today=this.services.now().slice(0,10),latest=filters.date<today?filters.date:shiftDate(today,-1);
-    const state:QueueState={engine:1,discoveryVersion:senseDiscoveryVersion,filters,status:"running",progress:"Discovering Android games across the selected countries…",store:"android",stores:{android:cursor(latest),ios:cursor(latest)},retry:0};
+    const state:QueueState={engine:1,ruleVersion:senseRuleVersion,discoveryVersion:senseDiscoveryVersion,filters,status:"running",progress:"Discovering Android games across the selected countries…",store:"android",stores:{android:cursor(latest),ios:cursor(latest)},retry:0};
     if(source?.state.result){
       const result=source.state.result;
       state.source={jobKey:source.key,generatedAt:result.generatedAt};
@@ -110,7 +111,7 @@ export class SenseQueueEngine {
           if(message.includes("lease or was paused")||message.includes("Shared app changed"))return this.progress(key);
           if(message.includes("active request")||message.includes("is busy"))return queueProgress(current);
           if(message.includes("allowance")||message.includes("request budget")){
-            next.error=message;next.result={filters:next.filters,generatedAt:this.services.now(),watermarks:Object.fromEntries(stores.flatMap(s=>next.stores[s].watermark?[[s,next.stores[s].watermark]]:[])),errors:[message],coverageComplete:false,ruleVersion:senseRuleVersion};
+            next.error=message;next.result={filters:next.filters,generatedAt:this.services.now(),watermarks:Object.fromEntries(stores.flatMap(s=>next.stores[s].watermark?[[s,next.stores[s].watermark]]:[])),errors:[message],coverageComplete:false,ruleVersion:next.ruleVersion ?? legacySenseRuleVersion};
             next.store="android";for(const store of stores)next.stores[store].phase="finalize";
             next.progress="Call allowance reached. Saving fully collected games with partial coverage.";
           }else{
@@ -231,7 +232,7 @@ export class SenseQueueEngine {
     return batch.map(c=>({...change(c),stage:done?"finalize":"history",weekIndex:weeks.length?index+1:0}));
   }
   private beginResult(next:QueueState){
-    next.result ??= {filters:next.filters,generatedAt:this.services.now(),watermarks:{},errors:[],coverageComplete:true,ruleVersion:senseRuleVersion};
+    next.result ??= {filters:next.filters,generatedAt:this.services.now(),watermarks:{},errors:[],coverageComplete:true,ruleVersion:next.ruleVersion ?? legacySenseRuleVersion};
     for(const store of stores)if(next.stores[store].watermark)next.result.watermarks[store]=next.stores[store].watermark;
   }
   private async finalize(job:QueueJob,next:QueueState){
@@ -261,11 +262,15 @@ export class SenseQueueEngine {
       // for evaluation and merging instead of projecting and then fetching it again.
       if(mergeHistory)await this.services.hydrate(app);
       const working=await this.services.window(app,next.filters.countries,t);
-      const aggregate=aggregateSenseHistory(working.histories,next.filters.countries,t),evaluation=evaluateSense(aggregate.history,t,app.releaseDate);
+      const aggregate=aggregateSenseHistory(working.histories,next.filters.countries,t),evaluation=evaluateSense(aggregate.history,t,app.releaseDate,next.result!.ruleVersion);
       if(store==="android")evaluation.flags.push("latest_android_provisional");
       if(aggregate.unavailableCountries.length)evaluation.flags.push("some_countries_unavailable");
       const country=next.filters.countries.includes("US")?"US":next.filters.countries[0];
       const game:SenseGame={appId:c.appId,store,name:app.name,publisher:app.publisher,iconUrl:app.iconUrl,unifiedAppId:app.unifiedAppId,releaseDate:app.releaseDate,...classifySense(c.appId,store,app.categories),...aggregate,evaluation,retrievedAt:app.historyAt ?? this.services.now(),url:store==="ios"?`https://apps.apple.com/${country.toLowerCase()}/app/id${c.appId}`:`https://play.google.com/store/apps/details?id=${encodeURIComponent(c.appId)}&gl=${country}`};
+      if (!next.source && next.result!.ruleVersion === senseRuleVersion) {
+        if (previous?.version != null) Object.assign(app,mergeSignalOrigins(previous.app,app));
+        trackSenseSignals(app,working,game,next.filters.countries,this.services.now());
+      }
       await this.services.chart(job.key,next.result!.generatedAt,game);
       game.history=[];game.historyLoaded=false;
       if(previous){shared.push({...previous,app:previous.version===null?jsonClone(app):await this.merge(previous.app,app,mergeHistory)});}
@@ -279,7 +284,7 @@ export class SenseQueueEngine {
     // Identical content needs no history read, merge, or write. Metadata can still advance.
     if(previous.historyRef && previous.historyRef===incoming.historyRef){
       const metadata=(incoming.metadataAt ?? "")>(previous.metadataAt ?? "")?incoming:previous;
-      return {...jsonClone(metadata),historyRef:previous.historyRef,
+      return {...jsonClone(metadata),...mergeSignalOrigins(previous,incoming),historyRef:previous.historyRef,
         historyRefExpiresAt:(incoming.historyRefExpiresAt ?? "")>(previous.historyRefExpiresAt ?? "")?incoming.historyRefExpiresAt:previous.historyRefExpiresAt,
         historyAt:(incoming.historyAt ?? "")>(previous.historyAt ?? "")?incoming.historyAt:previous.historyAt,
         discoveredDate:previous.discoveredDate>incoming.discoveredDate?previous.discoveredDate:incoming.discoveredDate};
@@ -291,7 +296,7 @@ export class SenseQueueEngine {
       const merged=mergeCountryHistory(left,right,country);histories[country]=merged.histories;windows[country]=merged.windows;
     }
     const metadata=(right.metadataAt ?? "")>(left.metadataAt ?? "")?right:left;
-    const merged:QueueApp={...metadata,discoveredDate:left.discoveredDate>right.discoveredDate?left.discoveredDate:right.discoveredDate,historyAt:(left.historyAt ?? "")>(right.historyAt ?? "")?left.historyAt:right.historyAt,histories,historyWindows:windows,historyRef:undefined,historyRefExpiresAt:undefined};
+    const merged:QueueApp={...metadata,...mergeSignalOrigins(previous,incoming),discoveredDate:left.discoveredDate>right.discoveredDate?left.discoveredDate:right.discoveredDate,historyAt:(left.historyAt ?? "")>(right.historyAt ?? "")?left.historyAt:right.historyAt,histories,historyWindows:windows,historyRef:undefined,historyRefExpiresAt:undefined};
     delete merged.countryHistory;await this.services.persist(merged);return merged;
   }
 }

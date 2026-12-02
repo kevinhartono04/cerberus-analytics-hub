@@ -25,9 +25,21 @@ export function buildSenseWatchlist(current: SenseRunResponse, previous: SenseRu
   const observations = new Map(current.result.games.map(game => [`${game.store}:${game.appId}`,game]));
   return [...detections.values()].map(({ game: detected, first, last, source }) => {
     const observed = observations.get(`${detected.store}:${detected.appId}`);
-    const game = observed ?? { ...detected, evaluation: { ...detected.evaluation, date: current.result!.watermarks[detected.store]!, signal: "insufficient_data" as const, latest: null, recentAverage: null, baseline: null, growth: null, added: null } };
+    const game = observed ?? { ...detected, evaluation: { ...detected.evaluation, date: current.result!.watermarks[detected.store]!, signal: "insufficient_data" as const, latest: null, recentAverage: null, baseline: null, growth: null, added: null, confidence: undefined, rechecks: undefined, weekAgo: undefined } };
     const reference = detected.evaluation.recentAverage ?? detected.evaluation.latest;
-    const status: NonNullable<SenseGame["watch"]>["status"] = !observed || game.evaluation.signal === "insufficient_data" || game.evaluation.latest === null || game.evaluation.recentAverage === null ? "insufficient_data" : hasSenseSignal(game) ? "current_signal" : game.evaluation.latest >= 1000 && reference !== null && game.evaluation.recentAverage >= .8 * reference ? "holding_scale" : "cooling_down";
+    const revised = game.evaluation.rechecks?.find(check => check.date === last &&
+      check.countries.length === detected.availableCountries.length && check.countries.every(c => detected.availableCountries.includes(c)));
+    let status: NonNullable<SenseGame["watch"]>["status"] = "insufficient_data";
+    if (observed && hasSenseSignal(game) && game.evaluation.latest !== null && game.evaluation.recentAverage !== null) {
+      status = "current_signal";
+    } else if (revised?.outcome === "withdrawn") {
+      status = "signal_withdrawn";
+    } else if (observed && revised?.outcome !== "inconclusive" && game.evaluation.signal !== "insufficient_data" &&
+      game.evaluation.latest !== null && game.evaluation.recentAverage !== null) {
+      const holding = game.evaluation.signal !== "rebound" && game.evaluation.latest >= 1000 &&
+        reference !== null && game.evaluation.recentAverage >= .8 * reference;
+      status = holding ? "holding_scale" : "cooling_down";
+    }
     return { ...game, history: [], watch: { firstDetected: first, lastDetected: last, referenceAverage: reference, status, sourceJobKey: observed ? current.jobKey : source.jobKey, sourceGeneratedAt: observed ? current.result!.generatedAt : source.result!.generatedAt, currentObserved: Boolean(observed) } };
   }).sort((a, b) => b.watch.lastDetected.localeCompare(a.watch.lastDetected) || (b.evaluation.latest ?? -1) - (a.evaluation.latest ?? -1));
 }

@@ -8,7 +8,7 @@ import { SenseGameGrid, SenseDetailDrawer } from "@/components/LudiosSenseBrowse
 import CerberusShell from "@/components/CerberusShell";
 import { senseCountries, senseCountryCodes, senseToday, type SenseCountry, type SenseGame, type SenseRunResponse } from "@/lib/ludios-sense-types";
 
-const labels = { confirmed_momentum: "Confirmed momentum", early_warning: "Early warning", launch_traction: "Traction — growth unconfirmed", insufficient_data: "Insufficient data", none: "No current signal" };
+const labels = { rebound: "Rebound, baseline incomplete", confirmed_momentum: "Confirmed momentum", early_warning: "Early warning", launch_traction: "Traction — growth unconfirmed", insufficient_data: "Insufficient data", none: "No current signal" };
 const number = (v: number | null) => v === null ? "—" : new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(v);
 const active = (game: SenseGame) => game.evaluation.signal === "confirmed_momentum" || game.evaluation.signal === "early_warning";
 const storageKey = "cerberus.ludios-sense.job.v1";
@@ -194,11 +194,13 @@ export default function LudiosSense() {
   const matchesGroup = (game: SenseGame, filter: string) => filter === "attention" ? senseWorthAttention(game) :
     filter === "recent" ? Boolean(game.watch) || senseCurrentSignal(game) :
     filter === "included" ? senseCurrentSignal(game) :
+    filter === "rechecks" ? Boolean(game.evaluation.rechecks?.length) :
+    filter === "rebound" ? game.evaluation.signal === "rebound" :
     filter === "review" ? active(game) && game.classification === "review" :
     filter === "traction" ? game.evaluation.signal === "launch_traction" : game.watch?.currentObserved !== false;
   const tabs = [
     ["attention","Worth attention"],["recent","Recent detections"],["included","Current signals"],
-    ["review","Genre review"],["traction","Unconfirmed traction"],["all","All evaluated"],
+    ["rechecks","Rechecked signals"],["rebound","Rebounds"],["review","Genre review"],["traction","Unconfirmed traction"],["all","All evaluated"],
   ];
   const grouped = (needsReport && reportScope === "all" ? [] : publisherGroups).filter(item => item.members.some(game => matchesGroup(game,group)) &&
     item.members.some(game => `${game.name} ${game.publisher} ${game.appId}`.toLowerCase().includes(search.toLowerCase())));
@@ -392,7 +394,7 @@ export default function LudiosSense() {
           {group === "attention" ? [{label:"Current signals",rank:0},{label:"Holding scale",rank:2}].map(({label,rank}) => {
             const items = grouped.slice(0,limit).filter(item => rank === 0 ? senseAttentionRank(item.members[0]) < 2 : senseAttentionRank(item.members[0]) === 2);
             return items.length ? <div key={label} className="mb-7 last:mb-0"><div className="mb-5 flex items-center gap-3"><h3 className="text-xs font-bold text-ink">{label}</h3><span className="h-px flex-1 bg-line/60" /></div><SenseGameGrid groups={items} icons={icons} onInspect={game => setSelection(`${game.store}:${game.appId}`)} /></div> : null;
-          }) : <SenseGameGrid groups={grouped.slice(0,limit)} icons={icons} onInspect={game => setSelection(`${game.store}:${game.appId}`)} />}
+          }) : <SenseGameGrid view={group === "rechecks" || group === "rebound" ? group : undefined} groups={grouped.slice(0,limit)} icons={icons} onInspect={game => setSelection(`${game.store}:${game.appId}`)} />}
           {!visible.length && !needsReport ? <div className="py-12 text-center"><Radar aria-hidden="true" className="mx-auto mb-3 h-8 w-8 text-cobalt/40" /><p className="text-sm font-semibold text-ink">{search ? "No games match your search" : "No games in this view"}</p><p className="mt-1 text-xs text-slate-500">Try another filter or browse all recent detections.</p></div> : null}
           {grouped.length > limit ? <button className="focus-ring mt-6 rounded-lg border border-line px-4 py-2 text-xs font-semibold text-cobalt" onClick={() => setLimit(v => v + 30)}>Show 30 more</button> : null}
         </div>

@@ -12,13 +12,22 @@ export const senseRequestSchema = z.object({
 });
 export type SenseFilters = z.infer<typeof senseRequestSchema>;
 export type SensePoint = { date: string; downloads: number | null };
+export type SenseGrowthSignal = "confirmed_momentum" | "early_warning";
+export type SenseRecheck = {
+  date: string; originalSignal: SenseGrowthSignal; originalLatest: number; countries: SenseCountry[];
+  checkedAt: string; signal: SenseEvaluation["signal"]; latest: number | null;
+  outcome: "qualified" | "withdrawn" | "inconclusive";
+};
 export type SenseEvaluation = {
-  date: string; signal: "confirmed_momentum" | "early_warning" | "launch_traction" | "insufficient_data" | "none";
+  date: string; signal: SenseGrowthSignal | "rebound" | "launch_traction" | "insufficient_data" | "none";
+  confidence?: "fresh" | "rechecked";
+  rechecks?: SenseRecheck[];
+  weekAgo?: { latest: number | null; recentAverage: number | null };
   variant: string | null; latest: number | null; recentAverage: number | null; baseline: number | null;
   growth: number | null; added: number | null; flags: string[]; activityDate: string | null; releaseAge: number | null;
 };
 export type SenseGame = {
-  watch?: { firstDetected: string; lastDetected: string; referenceAverage: number | null; status: "current_signal" | "holding_scale" | "cooling_down" | "insufficient_data"; sourceJobKey: string; sourceGeneratedAt: string; currentObserved: boolean };
+  watch?: { firstDetected: string; lastDetected: string; referenceAverage: number | null; status: "current_signal" | "signal_withdrawn" | "holding_scale" | "cooling_down" | "insufficient_data"; sourceJobKey: string; sourceGeneratedAt: string; currentObserved: boolean };
   appId: string; store: SenseStore; name: string; publisher: string; genre: string; iconUrl?: string | null; unifiedAppId?: string | null;
   /** Optional store media; absent when the existing metadata source supplies none. */
   screenshotUrls?: string[];

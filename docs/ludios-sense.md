@@ -58,3 +58,11 @@ node scripts/verify-ludios-sense-preview.mjs
 Screenshots are written to `../outputs/ludios-sense-wip/`. Nothing in this workflow deploys or publishes the revamp.
 
 Saved-detection history reads the prior reports in one database batch and projects only confirmed/early detections, preserving their original reporting dates and chart source IDs. It does not transfer every old evaluated game to rebuild the shortlist. The page bounds stalled history reads to two 20-second attempts, marks attention/recent counts as incomplete while pending or failed, and offers a saved-history retry without starting a Sensor Tower scan.
+
+## Signal confidence in new collections
+
+Rule 1.5 records fresh early warnings and momentum immediately. A later independent download refresh re-evaluates the original reporting day and its original contributing countries within the same store and selected country basket. The report shows the original and refreshed daily estimates. A newer signal has its own date and status. Qualified, withdrawn and inconclusive comparisons are available in **Rechecked signals**. Missing observations can leave a comparison pending or inconclusive. Country counts appear in the preview and details.
+
+Rechecks use the existing history requests and the saved original 28-day baseline. Tracking starts with new rule 1.5 collections. Pending signals are retained for the 28-day analysis window. Reopening a report or deriving a country subset does not independently verify a detection. Existing reports and in-progress collections keep their original rule version.
+
+When an internal gap in the normal baseline forces a shorter comparison, an otherwise qualifying move appears in **Rebounds** as **Rebound, baseline incomplete**. Details show the daily and three-day comparisons with the same period a week earlier where observations exist. The short-history rules still apply to leading days before the first observed value.
