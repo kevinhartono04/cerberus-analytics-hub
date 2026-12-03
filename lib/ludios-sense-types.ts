@@ -18,7 +18,14 @@ export type SenseRecheck = {
   checkedAt: string; signal: SenseEvaluation["signal"]; latest: number | null;
   outcome: "qualified" | "withdrawn" | "inconclusive";
 };
+export type SenseEvidence = {
+  eventId: string; breakoutId: string; kind: "live" | "revised" | "catch_up";
+  date: string; firstKnownAt: string; countries: SenseCountry[]; signal: SenseGrowthSignal;
+  latest: number | null; recentAverage: number | null; baseline: number | null; growth: number | null; flags: string[];
+  previous: {signal:SenseEvaluation["signal"]; latest:number | null; observedAt:string} | null;
+};
 export type SenseEvaluation = {
+  evidence?: {historicalDaysChecked:number; lookbackDays:number; events:SenseEvidence[]};
   date: string; signal: SenseGrowthSignal | "rebound" | "launch_traction" | "insufficient_data" | "none";
   confidence?: "fresh" | "rechecked";
   rechecks?: SenseRecheck[];

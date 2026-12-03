@@ -139,6 +139,27 @@ export class SenseQueueStore {
         WHERE job_key=$1 AND store=$2 AND stage=$3 ORDER BY CASE WHEN $3='metadata' THEN payload->>'metadataAt' END ASC NULLS FIRST,app_id COLLATE "C" LIMIT 25`,[key,store,stage]);
     return rows.map(candidate);
   }
+  // Seed provenance from immutable live reports made before the evidence ledger existed.
+  // Project only the comparable summaries for this worker batch, never chart blobs.
+  async earlierEvidence(key:string, filters:QueueState["filters"], store:SenseStore, ids:string[], end:string){
+    if (!ids.length) return [];
+    return this.database.query<{app_id:string; date:string; observed_at:string;
+      countries:SenseGame["availableCountries"]; signal:SenseGame["evaluation"]["signal"]; latest:number|null;
+      recent_average:number|null; baseline:number|null; growth:number|null; flags:string[]}>(`SELECT c.app_id,
+        c.result #>> '{evaluation,date}' AS date, to_char(j.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at,
+        c.result->'availableCountries' AS countries, c.result #>> '{evaluation,signal}' AS signal,
+        (c.result #>> '{evaluation,latest}')::double precision AS latest,
+        (c.result #>> '{evaluation,recentAverage}')::double precision AS recent_average,
+        (c.result #>> '{evaluation,baseline}')::double precision AS baseline,
+        (c.result #>> '{evaluation,growth}')::double precision AS growth, c.result #> '{evaluation,flags}' AS flags
+      FROM cerebral.sense_queue_jobs j JOIN cerebral.sense_queue_candidates c ON c.job_key=j.job_key
+      WHERE j.job_key<>$1 AND j.report_date BETWEEN $2::date-14 AND $2::date
+        AND j.countries=$3::text[] AND j.state->>'status'='completed' AND NOT (j.state ? 'source')
+        AND c.store=$4 AND c.app_id=ANY($5::text[]) AND c.result IS NOT NULL
+        AND NOT ((c.result->'evaluation') ? 'evidence')
+        AND c.result #>> '{evaluation,date}' BETWEEN ($6::text::date-14)::text AND $6::text
+      ORDER BY observed_at`,[key,filters.date,[...filters.countries].sort(),store,ids,end]);
+  }
   async shared(batch:QueueCandidate[]):Promise<SharedChange[]>{
     if(!batch.length)return [];
     const rows=await this.database.query(`SELECT a.store,a.app_id,a.payload,a.version FROM cerebral.sense_queue_apps a JOIN

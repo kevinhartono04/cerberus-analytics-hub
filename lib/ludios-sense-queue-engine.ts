@@ -1,3 +1,5 @@
+import {collectSenseEvidence,hasEvidenceFor,mergeAssessments,savedAssessment} from "./ludios-sense-evidence";
+import type {StoredSenseHistory} from "./ludios-sense-history";
 import {mergeSignalOrigins,trackSenseSignals} from "./ludios-sense-recheck";
 import {senseDiscoveryCategory,senseDiscoveryVersion} from "./ludios-sense-discovery";
 import {SenseTransferGuard,SENSE_STEP_LIMIT} from "./ludios-sense-guard";
@@ -252,6 +254,10 @@ export class SenseQueueEngine {
       const previous=currentShared.find(a=>a.store===store&&a.appId===c.appId);
       return previous&&previous.version!==null&&(!c.app.historyRef||previous.app.historyRef!==c.app.historyRef)?[c.app,previous.app]:[];
     });
+    const untracked = batch.filter(c => !hasEvidenceFor(c.app,next.filters.countries) &&
+      !hasEvidenceFor(currentShared.find(shared => shared.appId === c.appId)?.app ?? {},next.filters.countries));
+    const earlier = !next.source && next.result!.ruleVersion === senseRuleVersion ?
+      await this.store.earlierEvidence(job.key,next.filters,store,untracked.map(c=>c.appId),s.watermark!) : [];
     await this.services.prefetchHistories?.(mergeApps);
     for(const c of batch){
       const app=c.app,t=s.watermark!;
@@ -269,18 +275,25 @@ export class SenseQueueEngine {
       const game:SenseGame={appId:c.appId,store,name:app.name,publisher:app.publisher,iconUrl:app.iconUrl,unifiedAppId:app.unifiedAppId,releaseDate:app.releaseDate,...classifySense(c.appId,store,app.categories),...aggregate,evaluation,retrievedAt:app.historyAt ?? this.services.now(),url:store==="ios"?`https://apps.apple.com/${country.toLowerCase()}/app/id${c.appId}`:`https://play.google.com/store/apps/details?id=${encodeURIComponent(c.appId)}&gl=${country}`};
       if (!next.source && next.result!.ruleVersion === senseRuleVersion) {
         if (previous?.version != null) Object.assign(app,mergeSignalOrigins(previous.app,app));
+        const saved = earlier.filter(row=>row.app_id === c.appId).map(row=>savedAssessment(row,store,c.appId,next.filters.countries));
+        if (saved.length) Object.assign(app,mergeAssessments({assessments:saved},app));
         trackSenseSignals(app,working,game,next.filters.countries,this.services.now());
       }
+      const collect = (source:StoredSenseHistory) => {
+        if (!next.source && next.result!.ruleVersion === senseRuleVersion)
+          collectSenseEvidence(app,source,game,next.filters.countries,this.services.now());
+      };
+      if (!mergeHistory) collect(working);
+      if(previous){shared.push({...previous,app:previous.version===null?jsonClone(app):await this.merge(previous.app,app,mergeHistory,collect)});}
       await this.services.chart(job.key,next.result!.generatedAt,game);
       game.history=[];game.historyLoaded=false;
-      if(previous){shared.push({...previous,app:previous.version===null?jsonClone(app):await this.merge(previous.app,app,mergeHistory)});}
       if(mergeHistory)await this.services.persist(app);
       changes.push({...change(c),stage:"reported",result:game});
     }
     s.reports+=batch.length;next.progress=`Saving game reports (${next.stores.android.reports+next.stores.ios.reports} complete)…`;
     return {changes,shared};
   }
-  private async merge(previous:QueueApp,incoming:QueueApp,incomingHydrated=false){
+  private async merge(previous:QueueApp,incoming:QueueApp,incomingHydrated=false,collect?:(source:StoredSenseHistory)=>void){
     // Identical content needs no history read, merge, or write. Metadata can still advance.
     if(previous.historyRef && previous.historyRef===incoming.historyRef){
       const metadata=(incoming.metadataAt ?? "")>(previous.metadataAt ?? "")?incoming:previous;
@@ -297,6 +310,9 @@ export class SenseQueueEngine {
     }
     const metadata=(right.metadataAt ?? "")>(left.metadataAt ?? "")?right:left;
     const merged:QueueApp={...metadata,...mergeSignalOrigins(previous,incoming),discoveredDate:left.discoveredDate>right.discoveredDate?left.discoveredDate:right.discoveredDate,historyAt:(left.historyAt ?? "")>(right.historyAt ?? "")?left.historyAt:right.historyAt,histories,historyWindows:windows,historyRef:undefined,historyRefExpiresAt:undefined};
-    delete merged.countryHistory;await this.services.persist(merged);return merged;
+    delete merged.countryHistory;
+    collect?.(merged);
+    Object.assign(merged,mergeSignalOrigins(merged,incoming));
+    await this.services.persist(merged);return merged;
   }
 }

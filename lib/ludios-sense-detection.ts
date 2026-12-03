@@ -87,5 +87,5 @@ export function evaluateSense(history: SensePoint[], t: string, release: string 
 // Rank 2 is included by the indexed shortlist query for research and rechecked rows.
 export function senseReportRank(evaluation: SenseEvaluation) {
   const ranks = {confirmed_momentum:0,early_warning:1,launch_traction:2,rebound:2,none:3,insufficient_data:4};
-  return Math.min(ranks[evaluation.signal], evaluation.rechecks?.length ? 2 : 4);
+  return Math.min(ranks[evaluation.signal], evaluation.rechecks?.length || evaluation.evidence?.events.length ? 2 : 4);
 }

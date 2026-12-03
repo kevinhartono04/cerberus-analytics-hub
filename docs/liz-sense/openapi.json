@@ -1,0 +1,909 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Ludios Sense for Liz",
+    "version": "1.0.0",
+    "description": "Add these operations to the Cerebral connector using its configured bearer credential."
+  },
+  "servers": [
+    {
+      "url": "https://cerberus-analytics-spec-generator.vercel.app"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/ludios-sense/cache": {
+      "post": {
+        "operationId": "findSavedSenseRun",
+        "summary": "Find a saved run for the requested date and markets",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Filters"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scan": {
+                      "type": "object",
+                      "properties": {
+                        "jobKey": {
+                          "type": "string",
+                          "pattern": "^sense:v1:[a-f0-9]{64}$"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "completed",
+                            "error"
+                          ]
+                        },
+                        "progress": {
+                          "type": "string"
+                        },
+                        "paused": {
+                          "type": "boolean"
+                        },
+                        "workerActive": {
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "reportRevision": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "reportPageCount": {
+                          "type": "integer"
+                        },
+                        "result": {
+                          "$ref": "#/components/schemas/Report"
+                        }
+                      },
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Preserve HTTP status and error detail."
+          }
+        }
+      }
+    },
+    "/api/ludios-sense": {
+      "post": {
+        "operationId": "startSenseRun",
+        "summary": "Start or reuse a scan for this date and market selection",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Filters"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scan"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Preserve HTTP status and error detail."
+          }
+        }
+      }
+    },
+    "/api/ludios-sense/status": {
+      "post": {
+        "operationId": "getSenseRunStatus",
+        "summary": "Read job state and report revision",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobKey": {
+                    "type": "string",
+                    "pattern": "^sense:v1:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "jobKey"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scan"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Preserve HTTP status and error detail."
+          }
+        }
+      }
+    },
+    "/api/ludios-sense/continue": {
+      "post": {
+        "operationId": "continueSenseRun",
+        "summary": "Continue an unpaused running job with an inactive worker",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobKey": {
+                    "type": "string",
+                    "pattern": "^sense:v1:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "jobKey"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "boolean"
+                    },
+                    "scan": {
+                      "$ref": "#/components/schemas/Scan"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Preserve HTTP status and error detail."
+          }
+        }
+      }
+    },
+    "/api/ludios-sense/report": {
+      "post": {
+        "operationId": "readSenseReportPage",
+        "summary": "Read a pinned page of the completed report",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobKey": {
+                    "type": "string",
+                    "pattern": "^sense:v1:[a-f0-9]{64}$"
+                  },
+                  "generatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "shortlist",
+                      "all"
+                    ],
+                    "default": "shortlist"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 511,
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "jobKey",
+                  "generatedAt",
+                  "scope"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Preserve HTTP status and error detail."
+          }
+        }
+      }
+    },
+    "/api/ludios-sense/game": {
+      "post": {
+        "operationId": "readSenseGame",
+        "summary": "Read saved chart observations for one store listing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobKey": {
+                    "type": "string",
+                    "pattern": "^sense:v1:[a-f0-9]{64}$"
+                  },
+                  "generatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "store": {
+                    "type": "string",
+                    "enum": [
+                      "ios",
+                      "android"
+                    ]
+                  },
+                  "appId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "jobKey",
+                  "generatedAt",
+                  "store",
+                  "appId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Game"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Preserve HTTP status and error detail."
+          }
+        }
+      }
+    },
+    "/api/ludios-sense/recent": {
+      "post": {
+        "operationId": "readSenseWatchlist",
+        "summary": "Read the seven-day watchlist for an existing run",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jobKey": {
+                    "type": "string",
+                    "pattern": "^sense:v1:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "jobKey"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "games": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Game"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Preserve HTTP status and error detail."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Filters": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "AU",
+                "CA",
+                "DE",
+                "GB",
+                "JP",
+                "RU",
+                "US"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 7
+          }
+        },
+        "required": [
+          "date",
+          "countries"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "breakoutId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "live",
+              "revised",
+              "catch_up"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "firstKnownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "AU",
+                "CA",
+                "DE",
+                "GB",
+                "JP",
+                "RU",
+                "US"
+              ]
+            }
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "confirmed_momentum",
+              "early_warning",
+              "rebound",
+              "launch_traction",
+              "insufficient_data",
+              "none"
+            ]
+          },
+          "latest": {
+            "type": "number",
+            "nullable": true
+          },
+          "recentAverage": {
+            "type": "number",
+            "nullable": true
+          },
+          "baseline": {
+            "type": "number",
+            "nullable": true
+          },
+          "growth": {
+            "type": "number",
+            "nullable": true
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "previous": {
+            "type": "object",
+            "properties": {
+              "observedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "signal": {
+                "type": "string",
+                "enum": [
+                  "confirmed_momentum",
+                  "early_warning",
+                  "rebound",
+                  "launch_traction",
+                  "insufficient_data",
+                  "none"
+                ]
+              },
+              "latest": {
+                "type": "number",
+                "nullable": true
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "Evaluation": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "confirmed_momentum",
+              "early_warning",
+              "rebound",
+              "launch_traction",
+              "insufficient_data",
+              "none"
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "rechecked"
+            ]
+          },
+          "latest": {
+            "type": "number",
+            "nullable": true
+          },
+          "recentAverage": {
+            "type": "number",
+            "nullable": true
+          },
+          "baseline": {
+            "type": "number",
+            "nullable": true
+          },
+          "growth": {
+            "type": "number",
+            "nullable": true
+          },
+          "added": {
+            "type": "number",
+            "nullable": true
+          },
+          "variant": {
+            "type": "string",
+            "nullable": true
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "lookbackDays": {
+                "type": "integer"
+              },
+              "historicalDaysChecked": {
+                "type": "integer"
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "rechecks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "countries": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "AU",
+                      "CA",
+                      "DE",
+                      "GB",
+                      "JP",
+                      "RU",
+                      "US"
+                    ]
+                  }
+                },
+                "checkedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "qualified",
+                    "withdrawn",
+                    "inconclusive"
+                  ]
+                },
+                "originalSignal": {
+                  "type": "string",
+                  "enum": [
+                    "confirmed_momentum",
+                    "early_warning",
+                    "rebound",
+                    "launch_traction",
+                    "insufficient_data",
+                    "none"
+                  ]
+                },
+                "originalLatest": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "signal": {
+                  "type": "string",
+                  "enum": [
+                    "confirmed_momentum",
+                    "early_warning",
+                    "rebound",
+                    "launch_traction",
+                    "insufficient_data",
+                    "none"
+                  ]
+                },
+                "latest": {
+                  "type": "number",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "Game": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "enum": [
+              "ios",
+              "android"
+            ]
+          },
+          "appId": {
+            "type": "string"
+          },
+          "unifiedAppId": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "genre": {
+            "type": "string"
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "included",
+              "review",
+              "excluded"
+            ]
+          },
+          "availableCountries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "AU",
+                "CA",
+                "DE",
+                "GB",
+                "JP",
+                "RU",
+                "US"
+              ]
+            }
+          },
+          "unavailableCountries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "AU",
+                "CA",
+                "DE",
+                "GB",
+                "JP",
+                "RU",
+                "US"
+              ]
+            }
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/Evaluation"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "downloads": {
+                  "type": "number",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "watch": {
+            "type": "object",
+            "properties": {
+              "firstDetected": {
+                "type": "string",
+                "format": "date"
+              },
+              "lastDetected": {
+                "type": "string",
+                "format": "date"
+              },
+              "status": {
+                "type": "string"
+              },
+              "currentObserved": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "Report": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "$ref": "#/components/schemas/Filters"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ruleVersion": {
+            "type": "string"
+          },
+          "coverageComplete": {
+            "type": "boolean"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "watermarks": {
+            "type": "object",
+            "properties": {
+              "android": {
+                "type": "string",
+                "format": "date"
+              },
+              "ios": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          },
+          "games": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Game"
+            }
+          },
+          "reusedFrom": {
+            "type": "object",
+            "properties": {
+              "jobKey": {
+                "type": "string",
+                "pattern": "^sense:v1:[a-f0-9]{64}$"
+              },
+              "generatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "countries": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "AU",
+                    "CA",
+                    "DE",
+                    "GB",
+                    "JP",
+                    "RU",
+                    "US"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Scan": {
+        "type": "object",
+        "properties": {
+          "jobKey": {
+            "type": "string",
+            "pattern": "^sense:v1:[a-f0-9]{64}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "error"
+            ]
+          },
+          "progress": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "workerActive": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "reportRevision": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reportPageCount": {
+            "type": "integer"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Report"
+          }
+        }
+      },
+      "Page": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/Report"
+          },
+          "revision": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "pageCount": {
+            "type": "integer"
+          },
+          "totalRecords": {
+            "type": "integer"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "shortlist"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

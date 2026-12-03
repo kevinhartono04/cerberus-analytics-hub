@@ -48,7 +48,7 @@ it("measures a full seven-country, two-store report with 118-day shared historie
   const seen=new Set<string>();let pages=1;
   for(let page=0;page<pages;page++){
    const report=await f.store.report(run.jobKey,page,run.reportRevision,run.result!.generatedAt);pages=report.pageCount;
-   for(const game of report.result.games){const key=game.store+":"+game.appId,wanted=structuredClone(expected.get(key)!);if(game.store==="android")wanted.flags.push("latest_android_provisional");expect(game.evaluation).toEqual(wanted);expect(seen.has(key)).toBe(false);seen.add(key);}
+   for(const game of report.result.games){const key=game.store+":"+game.appId,wanted=structuredClone(expected.get(key)!);if(game.store==="android")wanted.flags.push("latest_android_provisional");const {evidence,...current}=game.evaluation;expect(current).toEqual(wanted);expect(evidence?.lookbackDays).toBe(14);expect(seen.has(key)).toBe(false);seen.add(key);}
   }
   expect(seen.size).toBe(8000);expect(job.requests).toBe(620);
   if(!process.env.SENSE_BENCHMARK_BASELINE)expect(job.readBytes).toBeLessThan(250*1024*1024);

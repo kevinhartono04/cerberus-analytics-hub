@@ -1,3 +1,4 @@
+import { mergeAssessments, type EvidenceHistory } from "./ludios-sense-evidence";
 import { evaluateSense, shiftDate, validDownloads } from "./ludios-sense-detection";
 import { historyWindows, type StoredSenseHistory } from "./ludios-sense-history";
 import type { SenseCountry, SenseGame, SenseGrowthSignal, SenseRecheck } from "./ludios-sense-types";
@@ -7,13 +8,14 @@ type OriginalSignal = {
   observedAt: string; latest: number; downloads: (number | null)[];
   recheck?: SenseRecheck;
 };
-export type SignalHistory = { signalOrigins?: OriginalSignal[] };
+export type SignalHistory = EvidenceHistory & { signalOrigins?: OriginalSignal[] };
 
 const countryKey = (countries: SenseCountry[]) => [...countries].sort().join(",");
 
 export function mergeSignalOrigins(left: SignalHistory, right: SignalHistory): SignalHistory {
   const origins = [...(left.signalOrigins ?? []), ...(right.signalOrigins ?? [])];
-  if (!origins.length) return {};
+  const evidence = mergeAssessments(left, right);
+  if (!origins.length) return evidence;
   const unique = new Map<string, OriginalSignal>();
   for (const item of origins) {
     const key = [item.basket, item.date, countryKey(item.countries)].join("/");
@@ -34,7 +36,7 @@ export function mergeSignalOrigins(left: SignalHistory, right: SignalHistory): S
   }
   const all = [...unique.values()].sort((a,b) => a.date.localeCompare(b.date));
   const cutoff = shiftDate(all[all.length-1].date,-27);
-  return {signalOrigins:all.filter(item => item.date >= cutoff)};
+  return {...evidence,signalOrigins:all.filter(item => item.date >= cutoff)};
 }
 
 // Run while finalizing a new collection, using its existing country/day observations.

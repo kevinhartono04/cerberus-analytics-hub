@@ -1,3 +1,4 @@
+import {collectSenseEvidence} from "./ludios-sense-evidence";
 import {queueEnabled,queueKey} from "./ludios-sense-queue-types";
 import { boundedSenseJson, prepareSenseManifest, readSenseRecord, readSenseDocument, hydrateSenseApps, hydrateSenseHistory, persistSenseHistory, persistSenseChart, senseChartKey, type ShardedHistory } from "@/lib/ludios-sense-storage";
 import { historyWindows, mergeCountryHistory, mergeHistoryWindows, requiredHistoryWeeks } from "@/lib/ludios-sense-history";
@@ -750,6 +751,7 @@ async function finish(job: Job, complete = true) {
       const game: SenseGame = { appId: id, store, name: app.name, publisher: app.publisher, iconUrl: app.iconUrl, unifiedAppId: app.unifiedAppId, releaseDate: app.releaseDate, ...classifySense(id, store, app.categories), ...aggregate, evaluation, retrievedAt: app.historyAt ?? now(), url: store === "ios" ? `https://apps.apple.com/${listingCountry.toLowerCase()}/app/id${id}` : `https://play.google.com/store/apps/details?id=${encodeURIComponent(id)}&gl=${listingCountry}` };
       if (!result.reusedFrom && result.ruleVersion === senseRuleVersion) {
         trackSenseSignals(app,app,game,job.filters.countries,now());
+        collectSenseEvidence(app,app,game,job.filters.countries,now());
       }
       await save(senseChartKey(job.jobKey,result.generatedAt,store,id),game);
       game.history=[]; game.historyLoaded=false;
