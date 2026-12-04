@@ -16,6 +16,61 @@ async function finish(key:string,max=100){
  return run;
 }
 describe("database-backed Sense queue",()=>{
+ it("publishes a withdrawn signal from an independent refresh and preserves the original report",async()=>{
+  const originalDate=filters.date, nextDate=shiftDate(originalDate,1);
+  let clock=nextDate+"T08:00:00Z", revised=false;
+  fixture.services.now=()=>clock;
+  fixture.provider(async(endpoint,p)=>{
+   if(endpoint.endsWith("metrics"))return {data:[{app_id:"123",est_mobile_downloads:2000}],meta:{total_count:1}};
+   if(endpoint.endsWith("/apps"))return {apps:[{app_id:"123",categories:endpoint.includes("ios")?["7012"]:["GAME_PUZZLE"]}]};
+   const rows=[];
+   for(let d=String(p.start_date);d<=String(p.end_date);d=shiftDate(d,1))for(const c of filters.countries){
+    const units=!revised && d>=shiftDate(originalDate,-2)?800:200;
+    rows.push(endpoint.includes("ios")?{aid:"123",cc:c,d,iu:units,au:0}:{aid:"123",c,d,u:units});
+   }
+   return rows;
+  });
+  const original=await finish((await fixture.engine().start(filters))!.jobKey);
+  clock=shiftDate(nextDate,1)+"T08:00:00Z";revised=true;
+  const next=await finish((await fixture.engine().start({...filters,date:nextDate}))!.jobKey);
+  expect(next.status).toBe("completed");
+  const rows=(await fixture.store.report(next.jobKey,0,next.reportRevision,next.result!.generatedAt,"shortlist")).result.games;
+  expect(rows).toHaveLength(2);
+  for(const row of rows)expect(row.evaluation).toMatchObject({signal:"none",rechecks:[{
+   date:originalDate,originalLatest:1600,latest:400,outcome:"withdrawn",countries:filters.countries,
+  }]});
+  const saved=await fixture.store.report(original.jobKey,0,original.reportRevision,original.result!.generatedAt);
+  expect(saved.result.games[0].evaluation).toMatchObject({confidence:"fresh",latest:1600});
+  expect(saved.result.games[0].evaluation.rechecks).toBeUndefined();
+ });
+ it("returns a legacy negative revised into a historical pick on a quiet current day",async()=>{
+  let revised=false;
+  const day=filters.date,later=shiftDate(day,2);
+  fixture.services.now=()=>(revised?shiftDate(later,1):shiftDate(day,1))+"T08:00:00.000Z";
+  fixture.provider(async(endpoint,p)=>{
+   if(endpoint.endsWith("metrics"))return {data:[{app_id:"123",est_mobile_downloads:2000}],meta:{total_count:1}};
+   if(endpoint.endsWith("/apps"))return {apps:[{app_id:"123",categories:endpoint.includes("ios")?["7012"]:["GAME_PUZZLE"]}]};
+   const rows=[];
+   for(let d=String(p.start_date);d<=String(p.end_date);d=shiftDate(d,1))for(const c of filters.countries){
+    const units=revised && d===day ? 2000 : 200;
+    rows.push(endpoint.includes("ios")?{aid:"123",cc:c,d,iu:units,au:0}:{aid:"123",c,d,u:units});
+   }
+   return rows;
+  });
+  const original=await finish((await fixture.engine().start(filters))!.jobKey);
+  await fixture.pg.query("UPDATE cerebral.sense_queue_candidates SET result=result #- '{evaluation,evidence}' WHERE job_key=$1",[original.jobKey]);
+  await fixture.pg.query("UPDATE cerebral.sense_queue_apps SET payload=payload-'assessments'-'negativeSeries'");
+  revised=true;
+  const current=await finish((await fixture.engine().start({...filters,date:later}))!.jobKey);
+  const page=await fixture.store.report(current.jobKey,0,current.reportRevision,current.result!.generatedAt,"shortlist");
+  expect(page.result.games).toHaveLength(2);
+  for(const row of page.result.games){
+    expect(row.evaluation.signal).toBe("none");
+    expect(row.evaluation.evidence?.events).toContainEqual(expect.objectContaining({
+      date:day,kind:"revised",latest:4000,previous:expect.objectContaining({latest:400,signal:"none"}),
+    }));
+  }
+ });
  it("runs both stores through discovery, metadata, history and finalization with detector parity",async()=>{
   fixture.provider(async(endpoint,p)=>{
    if(endpoint.endsWith("metrics"))return {data:[{app_id:"123",est_mobile_downloads:2000}],meta:{total_count:1}};
@@ -34,7 +89,8 @@ describe("database-backed Sense queue",()=>{
   expect(page.result.games.every(g=>g.evaluation.signal==="confirmed_momentum"&&g.evaluation.latest===1200)).toBe(true);
   const chart=fixture.charts.get(senseChartKey(run.jobKey,run.result!.generatedAt,"ios","123"))!;
   const expected=Array.from({length:28},(_,i)=>({date:shiftDate(filters.date,i-27),downloads:i>=25?1200:400}));
-  expect(chart.history).toEqual(expected);expect(chart.evaluation).toEqual(evaluateSense(expected,filters.date,null));
+  expect(chart.history).toEqual(expected);const {evidence,...live}=chart.evaluation;expect(live).toEqual(evaluateSense(expected,filters.date,null));
+  expect(evidence?.events).toContainEqual(expect.objectContaining({date:filters.date,kind:"live"}));
   expect(fixture.calls.filter(c=>c.endpoint.endsWith("metrics"))).toHaveLength(6);
   expect(await fixture.store.detections(run.jobKey)).toHaveLength(2);
   await fixture.pg.query("UPDATE cerebral.sense_queue_candidates SET result=jsonb_set(result,'{evaluation,signal}','\"none\"') WHERE job_key=$1 AND store='ios'",[run.jobKey]);

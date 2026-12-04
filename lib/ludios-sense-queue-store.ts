@@ -1,3 +1,4 @@
+import {legacySenseRuleVersion,senseReportRank} from "./ludios-sense-detection";
 import type {SenseGame,SenseRunResponse,SenseStore} from "./ludios-sense-types";
 import type {QueueApp,QueueCandidate,QueueChange,QueueJob,QueueState,SharedChange} from "./ludios-sense-queue-types";
 import {QUEUE_PAGE_SIZE} from "./ludios-sense-queue-types";
@@ -60,7 +61,7 @@ export class SenseQueueStore {
       }
       const [created]=await db.query(`INSERT INTO cerebral.sense_queue_jobs(job_key,report_date,countries,rule_version,state,expires_at)
         VALUES($1,$2,$3,$4,$5::text::jsonb,now()+interval '31 days') ON CONFLICT(job_key) DO NOTHING RETURNING job_key`,
-        [key,state.filters.date,state.filters.countries,state.result?.ruleVersion ?? "1.4-aggregate",JSON.stringify(state)]);
+        [key,state.filters.date,state.filters.countries,state.result?.ruleVersion ?? state.ruleVersion ?? legacySenseRuleVersion,JSON.stringify(state)]);
       if(created){
         if(source){
           await db.query(`INSERT INTO cerebral.sense_queue_candidates(job_key,store,app_id,discovered_date,stage,payload)
@@ -138,6 +139,27 @@ export class SenseQueueStore {
         WHERE job_key=$1 AND store=$2 AND stage=$3 ORDER BY CASE WHEN $3='metadata' THEN payload->>'metadataAt' END ASC NULLS FIRST,app_id COLLATE "C" LIMIT 25`,[key,store,stage]);
     return rows.map(candidate);
   }
+  // Seed provenance from immutable live reports made before the evidence ledger existed.
+  // Project only the comparable summaries for this worker batch, never chart blobs.
+  async earlierEvidence(key:string, filters:QueueState["filters"], store:SenseStore, ids:string[], end:string){
+    if (!ids.length) return [];
+    return this.database.query<{app_id:string; date:string; observed_at:string;
+      countries:SenseGame["availableCountries"]; signal:SenseGame["evaluation"]["signal"]; latest:number|null;
+      recent_average:number|null; baseline:number|null; growth:number|null; flags:string[]}>(`SELECT c.app_id,
+        c.result #>> '{evaluation,date}' AS date, to_char(j.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at,
+        c.result->'availableCountries' AS countries, c.result #>> '{evaluation,signal}' AS signal,
+        (c.result #>> '{evaluation,latest}')::double precision AS latest,
+        (c.result #>> '{evaluation,recentAverage}')::double precision AS recent_average,
+        (c.result #>> '{evaluation,baseline}')::double precision AS baseline,
+        (c.result #>> '{evaluation,growth}')::double precision AS growth, c.result #> '{evaluation,flags}' AS flags
+      FROM cerebral.sense_queue_jobs j JOIN cerebral.sense_queue_candidates c ON c.job_key=j.job_key
+      WHERE j.job_key<>$1 AND j.report_date BETWEEN $2::date-14 AND $2::date
+        AND j.countries=$3::text[] AND j.state->>'status'='completed' AND NOT (j.state ? 'source')
+        AND c.store=$4 AND c.app_id=ANY($5::text[]) AND c.result IS NOT NULL
+        AND NOT ((c.result->'evaluation') ? 'evidence')
+        AND c.result #>> '{evaluation,date}' BETWEEN ($6::text::date-14)::text AND $6::text
+      ORDER BY observed_at`,[key,filters.date,[...filters.countries].sort(),store,ids,end]);
+  }
   async shared(batch:QueueCandidate[]):Promise<SharedChange[]>{
     if(!batch.length)return [];
     const rows=await this.database.query(`SELECT a.store,a.app_id,a.payload,a.version FROM cerebral.sense_queue_apps a JOIN
@@ -173,7 +195,7 @@ export class SenseQueueStore {
         const rows=await db.query(`UPDATE cerebral.sense_queue_candidates c SET payload=r.payload,stage=r.stage,weeks=r.weeks,week_index=r.week_index,
           result=coalesce(r.result,c.result),sort_rank=coalesce(r.sort_rank,c.sort_rank),sort_added=coalesce(r.sort_added,c.sort_added),sort_growth=coalesce(r.sort_growth,c.sort_growth)
           FROM jsonb_to_recordset($2::text::jsonb) AS r(store text,app_id text,payload jsonb,stage text,weeks jsonb,week_index integer,result jsonb,sort_rank integer,sort_added double precision,sort_growth double precision)
-          WHERE c.job_key=$1 AND c.store=r.store AND c.app_id=r.app_id RETURNING c.app_id`,[current.key,JSON.stringify(changes.map(c=>({store:c.store,app_id:c.appId,payload:c.app,stage:c.stage,weeks:c.weeks,week_index:c.weekIndex,...(c.result?{result:c.result,sort_rank:({confirmed_momentum:0,early_warning:1,launch_traction:2,none:3,insufficient_data:4})[c.result.evaluation.signal],sort_added:c.result.evaluation.added ?? -1,sort_growth:c.result.evaluation.growth ?? -1}:{})})))]);
+          WHERE c.job_key=$1 AND c.store=r.store AND c.app_id=r.app_id RETURNING c.app_id`,[current.key,JSON.stringify(changes.map(c=>({store:c.store,app_id:c.appId,payload:c.app,stage:c.stage,weeks:c.weeks,week_index:c.weekIndex,...(c.result?{result:c.result,sort_rank:senseReportRank(c.result.evaluation),sort_added:c.result.evaluation.added ?? -1,sort_growth:c.result.evaluation.growth ?? -1}:{})})))]);
         if(rows.length!==changes.length)throw new Error("Queue candidate disappeared during checkpoint");
       }
       for(const app of options?.shared ?? []){
@@ -226,8 +248,8 @@ export class SenseQueueStore {
     return games;
   }
   async subsetSource(filters:QueueState["filters"],ruleVersion:string):Promise<QueueJob|null>{
-    const [row]=await this.database.query(`SELECT ${columns} FROM cerebral.sense_queue_jobs WHERE report_date=$1 AND countries @> $2::text[] AND rule_version=$3
-      AND state->>'status'='completed' AND expires_at>now() ORDER BY coalesce((state #>> '{result,coverageComplete}')::boolean,false) DESC,cardinality(countries),updated_at DESC LIMIT 1`,[filters.date,filters.countries,ruleVersion]);
+    const [row]=await this.database.query(`SELECT ${columns} FROM cerebral.sense_queue_jobs WHERE report_date=$1 AND countries @> $2::text[] AND rule_version IN ($3,$4)
+      AND state->>'status'='completed' AND expires_at>now() ORDER BY coalesce((state #>> '{result,coverageComplete}')::boolean,false) DESC,cardinality(countries),updated_at DESC LIMIT 1`,[filters.date,filters.countries,ruleVersion,legacySenseRuleVersion]);
     return row?job(row):null;
   }
 }

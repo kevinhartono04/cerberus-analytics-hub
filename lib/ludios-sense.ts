@@ -1,3 +1,4 @@
+import {collectSenseEvidence} from "./ludios-sense-evidence";
 import {queueEnabled,queueKey} from "./ludios-sense-queue-types";
 import { boundedSenseJson, prepareSenseManifest, readSenseRecord, readSenseDocument, hydrateSenseApps, hydrateSenseHistory, persistSenseHistory, persistSenseChart, senseChartKey, type ShardedHistory } from "@/lib/ludios-sense-storage";
 import { historyWindows, mergeCountryHistory, mergeHistoryWindows, requiredHistoryWeeks } from "@/lib/ludios-sense-history";
@@ -6,15 +7,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { getSenseUsage, reserveSenseRequest, recordSenseOrganizationUsage } from "@/lib/ludios-sense-usage";
 import { sensorTowerRequest } from "@/lib/sensortower-api";
 import { claimSenseLease, getSenseGameReport, getSenseDetectionReports, getTechLaunchReadinessCache, releaseSenseLease, saveTechLaunchReadinessCache } from "@/lib/db";
-import { aggregateSenseHistory, classifySense, evaluateSense, senseRuleVersion, shiftDate, validDownloads } from "@/lib/ludios-sense-detection";
+import { mergeSignalOrigins, trackSenseSignals, type SignalHistory } from "./ludios-sense-recheck";
+import { aggregateSenseHistory, classifySense, evaluateSense, legacySenseRuleVersion, senseReportRank, supportedSenseRule, senseRuleVersion, shiftDate, validDownloads } from "@/lib/ludios-sense-detection";
 import { senseCountryCodes, senseToday } from "@/lib/ludios-sense-types";
 import { measureSenseTransfer, senseReadBytes, SENSE_RUN_READ_LIMIT } from "@/lib/ludios-sense-transfer";
 import { buildSenseWatchlist } from "@/lib/ludios-sense-watchlist";
 import type { SenseCountry, SenseFilters, SenseGame, SenseResult, SenseRunResponse, SenseStore } from "@/lib/ludios-sense-types";
 
-type App = ShardedHistory & { appId: string; name: string; publisher: string; iconUrl?: string | null; unifiedAppId?: string | null; categories: string[]; releaseDate: string | null; metadataAt?: string; discoveredDate: string; histories: Partial<Record<SenseCountry, Record<string, number | null>>>; countryHistory?: Partial<Record<SenseCountry, { start: string; end: string; at: string }>>; backfilled?: boolean; historyStart?: string; historyEnd?: string; historyAt?: string };
+type App = ShardedHistory & SignalHistory & { appId: string; name: string; publisher: string; iconUrl?: string | null; unifiedAppId?: string | null; categories: string[]; releaseDate: string | null; metadataAt?: string; discoveredDate: string; histories: Partial<Record<SenseCountry, Record<string, number | null>>>; countryHistory?: Partial<Record<SenseCountry, { start: string; end: string; at: string }>>; backfilled?: boolean; historyStart?: string; historyEnd?: string; historyAt?: string };
 type StoreState = { apps: Record<string, App>; ids: string[]; historyIds: string[]; watermark?: string; rankingDate: string; datesFound: number; daysChecked: number; offset: number; lastDownloads: number; metadataIndex: number; historyIndex: number; week: number; historyBatchSize?: number; historyWeeks?: number[]; candidateIds?: string[]; phase: "discovery" | "metadata" | "history" | "done" };
-type Job = { databaseReadBytes?: number; storageVersion?: 3; finalization?: { complete: boolean; android: number; ios: number }; jobKey: string; filters: SenseFilters; status: SenseRunResponse["status"]; createdAt: string; updatedAt: string; requests: number; progress: string; stores: Record<SenseStore, StoreState>; store: SenseStore; result?: SenseResult; error?: string; retry: number; retryAt?: string; subsetReuseChecked?: boolean; receipts: Array<{ endpoint: string; parameters: Record<string, string | number>; retrievedAt: string }> };
+type Job = { ruleVersion?: string; databaseReadBytes?: number; storageVersion?: 3; finalization?: { complete: boolean; android: number; ios: number }; jobKey: string; filters: SenseFilters; status: SenseRunResponse["status"]; createdAt: string; updatedAt: string; requests: number; progress: string; stores: Record<SenseStore, StoreState>; store: SenseStore; result?: SenseResult; error?: string; retry: number; retryAt?: string; subsetReuseChecked?: boolean; receipts: Array<{ endpoint: string; parameters: Record<string, string | number>; retrievedAt: string }> };
 const stores: SenseStore[] = ["android", "ios"];
 const now = () => new Date().toISOString();
 const trace = (event: string, fields: Record<string, string | number | boolean>) => console.info("[ludios-sense]", JSON.stringify({ event, ...fields }));
@@ -54,7 +56,7 @@ async function mergeHistories(first: Record<SenseStore, StoreState> | null, seco
       else {
         // Identical observations can still have different queried coverage (including all-missing weeks).
         const windows = Object.fromEntries(senseCountryCodes.map(country => [country,mergeCountryHistory(current,incoming,country).windows]));
-        apps[id] = { ...((incoming.metadataAt ?? "") > (current.metadataAt ?? "") ? incoming : current), historyWindows:windows, discoveredDate: current.discoveredDate > incoming.discoveredDate ? current.discoveredDate : incoming.discoveredDate };
+        apps[id] = { ...((incoming.metadataAt ?? "") > (current.metadataAt ?? "") ? incoming : current), ...mergeSignalOrigins(current,incoming), historyWindows:windows, discoveredDate: current.discoveredDate > incoming.discoveredDate ? current.discoveredDate : incoming.discoveredDate };
         continue;
       }
       const metadata = (incoming.metadataAt ?? "") > (current.metadataAt ?? "") ? incoming : current;
@@ -63,7 +65,7 @@ async function mergeHistories(first: Record<SenseStore, StoreState> | null, seco
         const merged = mergeCountryHistory(current,incoming,country);
         histories[country] = merged.histories; windows[country] = merged.windows;
       }
-      apps[id] = { ...metadata, discoveredDate: current.discoveredDate > incoming.discoveredDate ? current.discoveredDate : incoming.discoveredDate, histories, historyWindows:windows, historyRef:undefined, historyRefExpiresAt:undefined };
+      apps[id] = { ...metadata, ...mergeSignalOrigins(current,incoming), discoveredDate: current.discoveredDate > incoming.discoveredDate ? current.discoveredDate : incoming.discoveredDate, histories, historyWindows:windows, historyRef:undefined, historyRefExpiresAt:undefined };
       await persistSenseHistory(apps[id]);
 
     }
@@ -94,7 +96,7 @@ async function publishSharedHistory(job: Job) {
 
 /** A country subset uses the original saved observations and reporting dates, not revised warm history. */
 async function subsetJob(source: Job, filters: SenseFilters): Promise<Job | null> {
-  if (source.status !== "completed" || !source.result || source.result.ruleVersion !== senseRuleVersion ||
+  if (source.status !== "completed" || !source.result || !supportedSenseRule(source.result.ruleVersion) ||
     source.filters.date !== filters.date || !filters.countries.every(country => source.filters.countries.includes(country))) return null;
   if (source.result.games.length > 25) {
     if (source.result.games.some(game => !source.stores[game.store]?.apps[game.appId] || requiredHistoryWeeks(source.stores[game.store].apps[game.appId],filters.countries,game.evaluation.date,false).length)) return null;
@@ -119,7 +121,7 @@ async function subsetJob(source: Job, filters: SenseFilters): Promise<Job | null
     await hydrateSenseHistory(app);
     const aggregate = aggregateSenseHistory(app.histories,filters.countries,t);
     await persistSenseHistory(app);
-    const evaluation = evaluateSense(aggregate.history,t,game.releaseDate);
+    const evaluation = evaluateSense(aggregate.history,t,game.releaseDate,source.result.ruleVersion);
     if (game.store === "android") evaluation.flags.push("latest_android_provisional");
     if (aggregate.unavailableCountries.length) evaluation.flags.push("some_countries_unavailable");
     games.push({...game,...aggregate,evaluation,historyLoaded:true,iconUrl:game.iconUrl ?? app.iconUrl ?? null,unifiedAppId:game.unifiedAppId ?? app.unifiedAppId ?? null,
@@ -147,7 +149,7 @@ async function findSubsetJob(filters: SenseFilters): Promise<Job | null> {
   const firstSummary=await load<SenseRunResponse>(firstKey+":summary");
   let partial: Job | null = null;
   async function candidate(key: string, summary: SenseRunResponse | null) {
-    if (summary?.status !== "completed" || summary.result?.ruleVersion !== senseRuleVersion) return null;
+    if (summary?.status !== "completed" || !supportedSenseRule(summary.result?.ruleVersion)) return null;
     const source=await load<Job>(key);
     return source ? subsetJob(source,filters) : null;
   }
@@ -180,7 +182,7 @@ async function saveSubsetJob(job: Job, lease: string) {
 export async function estimateSense(filters: SenseFilters) {
   const usage = await getSenseUsage();
   const summary = await readProgress(cacheKey(filters));
-  const cachedReport = summary?.status === "completed" && summary.result?.ruleVersion === senseRuleVersion;
+  const cachedReport = summary?.status === "completed" && supportedSenseRule(summary.result?.ruleVersion);
   // Viewing the allowance must never derive a subset or reconstruct warm histories.
   return {usage, knownGames:0, knownHistoryCalls:0, knownMetadataCalls:0, cachedReport,
     note:cachedReport ? "Saved report ready. No new Sensor Tower calls needed for this selection." :
@@ -422,7 +424,7 @@ export async function startSense(filters: SenseFilters): Promise<SenseRunRespons
     const engine=await queueRuntime();
     if(await engine.store.get(queueKey(filters)))return (await engine.start(filters))!;
     const legacy=await readProgress(cacheKey(filters));
-    if(legacy?.status==="completed" && legacy.result?.ruleVersion===senseRuleVersion)return {...await getSenseProgress(legacy.jobKey),cached:true};
+    if(legacy?.status==="completed" && supportedSenseRule(legacy.result?.ruleVersion))return {...await getSenseProgress(legacy.jobKey),cached:true};
     if(legacy?.status==="running")throw Response.json({error:"This legacy scan remains paused. Prepare its queue migration before resuming."},{status:409});
     return (await engine.start(filters))!;
   }
@@ -435,9 +437,9 @@ export async function startSense(filters: SenseFilters): Promise<SenseRunRespons
   }
   try {
     const summary=await load<SenseRunResponse>(key+":summary");
-    if (summary?.status === "completed" && summary.result?.ruleVersion === senseRuleVersion) return {...summary,cached:true};
+    if (summary?.status === "completed" && supportedSenseRule(summary.result?.ruleVersion)) return {...summary,cached:true};
     const existing = await load<Job>(key);
-    if (existing?.status === "completed" && existing.result?.ruleVersion === senseRuleVersion) return response(existing,true);
+    if (existing?.status === "completed" && supportedSenseRule(existing.result?.ruleVersion)) return response(existing,true);
     if (existing?.status === "running" && existing.finalization) return response(existing);
     const subset = await findSubsetJob(filters);
     if (subset) { await saveSubsetJob(subset,token); return response(subset,true); }
@@ -454,7 +456,7 @@ export async function startSense(filters: SenseFilters): Promise<SenseRunRespons
       }
       return [store, { apps, candidateIds: Object.keys(apps).filter(id => apps[id].discoveredDate <= latest && apps[id].discoveredDate >= shiftDate(latest,-30)), ids: [], historyIds: [], rankingDate: latest, datesFound: 0, daysChecked: 0, offset: 0, lastDownloads: Number.MAX_VALUE, metadataIndex: 0, historyIndex: 0, week: 0, phase: "discovery" }];
     })) as unknown as Record<SenseStore, StoreState>;
-    const job: Job = { jobKey: key, filters, status: "running", createdAt: now(), updatedAt: now(), requests: 0, progress: "Discovering Android games across the selected countries…", stores: states, store: "android", retry: 0, receipts: [], subsetReuseChecked:true };
+    const job: Job = { ruleVersion:senseRuleVersion, jobKey: key, filters, status: "running", createdAt: now(), updatedAt: now(), requests: 0, progress: "Discovering Android games across the selected countries…", stores: states, store: "android", retry: 0, receipts: [], subsetReuseChecked:true };
     await saveJob(job,token);
     return response(job);
   } finally { await releaseSenseLease(key + ":lease", token); }
@@ -473,7 +475,7 @@ export async function getCachedSense(filters: SenseFilters): Promise<SenseRunRes
   }
   const key=cacheKey(filters);
   const summary=await readProgress(key);
-  if (summary?.status === "completed" && summary.result?.ruleVersion === senseRuleVersion) return {...await getSenseProgress(key),cached:true};
+  if (summary?.status === "completed" && supportedSenseRule(summary.result?.ruleVersion)) return {...await getSenseProgress(key),cached:true};
   if (summary?.status === "running" && summary.result?.reusedFrom) return getSenseProgress(key);
   const subset=await findSubsetJob(filters);
   if (subset) {
@@ -482,7 +484,7 @@ export async function getCachedSense(filters: SenseFilters): Promise<SenseRunRes
       try {
         // An in-flight step may have completed while the source report was being read.
         const current=await readProgress(key);
-        if (current?.status === "completed" && current.result?.ruleVersion === senseRuleVersion) return {...await getSenseProgress(key),cached:true};
+        if (current?.status === "completed" && supportedSenseRule(current.result?.ruleVersion)) return {...await getSenseProgress(key),cached:true};
         await saveSubsetJob(subset,token);
         return response(subset,true);
       } finally { await releaseSenseLease(key+":lease",token); }
@@ -724,8 +726,7 @@ async function step(job: Job) {
 }
 
 function sortResultGames(games: SenseGame[]) {
-  const ranks = { confirmed_momentum: 0, early_warning: 1, launch_traction: 2, none: 3, insufficient_data: 4 };
-  games.sort((a,b) => ranks[a.evaluation.signal] - ranks[b.evaluation.signal] || (b.evaluation.added ?? 0) - (a.evaluation.added ?? 0) || (b.evaluation.growth ?? 0) - (a.evaluation.growth ?? 0) || a.appId.localeCompare(b.appId));
+  games.sort((a,b) => senseReportRank(a.evaluation) - senseReportRank(b.evaluation) || (b.evaluation.added ?? 0) - (a.evaluation.added ?? 0) || (b.evaluation.growth ?? 0) - (a.evaluation.growth ?? 0) || a.appId.localeCompare(b.appId));
 }
 
 /** Materialize at most 25 charts per checkpoint, including allowance-limited partial reports. */
@@ -733,7 +734,7 @@ async function finish(job: Job, complete = true) {
   const listingCountry = job.filters.countries.includes("US") ? "US" : job.filters.countries[0];
   if (!job.finalization) {
     job.finalization = {complete,android:0,ios:0};
-    job.result = { filters: job.filters, generatedAt: now(), watermarks: Object.fromEntries(stores.map(s => [s, job.stores[s].watermark])), games: [], requests: job.requests, errors: complete ? [] : [job.error ?? "Call allowance reached; coverage is incomplete."], coverageComplete: complete, ruleVersion: senseRuleVersion };
+    job.result = { filters: job.filters, generatedAt: now(), watermarks: Object.fromEntries(stores.map(s => [s, job.stores[s].watermark])), games: [], requests: job.requests, errors: complete ? [] : [job.error ?? "Call allowance reached; coverage is incomplete."], coverageComplete: complete, ruleVersion: job.ruleVersion ?? legacySenseRuleVersion };
   }
   const result = job.result!;
   let remaining = 25;
@@ -744,10 +745,14 @@ async function finish(job: Job, complete = true) {
       const id = ids[job.finalization[store]], app = s.apps[id], t = s.watermark!;
       await hydrateSenseHistory(app);
       const aggregate = aggregateSenseHistory(app.histories, job.filters.countries, t);
-      const evaluation = evaluateSense(aggregate.history, t, app.releaseDate);
+      const evaluation = evaluateSense(aggregate.history, t, app.releaseDate, result.ruleVersion);
       if (store === "android") evaluation.flags.push("latest_android_provisional");
       if (aggregate.unavailableCountries.length) evaluation.flags.push("some_countries_unavailable");
       const game: SenseGame = { appId: id, store, name: app.name, publisher: app.publisher, iconUrl: app.iconUrl, unifiedAppId: app.unifiedAppId, releaseDate: app.releaseDate, ...classifySense(id, store, app.categories), ...aggregate, evaluation, retrievedAt: app.historyAt ?? now(), url: store === "ios" ? `https://apps.apple.com/${listingCountry.toLowerCase()}/app/id${id}` : `https://play.google.com/store/apps/details?id=${encodeURIComponent(id)}&gl=${listingCountry}` };
+      if (!result.reusedFrom && result.ruleVersion === senseRuleVersion) {
+        trackSenseSignals(app,app,game,job.filters.countries,now());
+        collectSenseEvidence(app,app,game,job.filters.countries,now());
+      }
       await save(senseChartKey(job.jobKey,result.generatedAt,store,id),game);
       game.history=[]; game.historyLoaded=false;
       result.games.push(game);

@@ -45,7 +45,7 @@ it("replays a 20,000-candidate warm catalogue through every phase with cold work
    for(const game of report.result.games){
     const key=game.store+":"+game.appId,wanted=structuredClone(expected.get(key)!);
     if(game.store==="android")wanted.flags.push("latest_android_provisional");
-    expect(game.evaluation).toEqual(wanted);expect(game.classification).toBe("included");expect(seen.has(key)).toBe(false);seen.add(key);
+    const {evidence,...current}=game.evaluation;expect(current).toEqual(wanted);expect(evidence?.lookbackDays).toBe(14);expect(game.classification).toBe("included");expect(seen.has(key)).toBe(false);seen.add(key);
    }
   }
   expect(seen.size).toBe(4000);expect(seen.size).toBe(expected.size);

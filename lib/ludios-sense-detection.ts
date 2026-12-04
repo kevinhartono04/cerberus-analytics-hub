@@ -1,7 +1,9 @@
 import mapping from "@/data/ludios-sense/genre-map.json";
 import type { SenseCountry, SenseEvaluation, SensePoint, SenseStore } from "@/lib/ludios-sense-types";
 
-export const senseRuleVersion = "1.4-aggregate";
+export const legacySenseRuleVersion = "1.4-aggregate";
+export const senseRuleVersion = "1.5-aggregate";
+export const supportedSenseRule = (version?: string) => version === senseRuleVersion || version === legacySenseRuleVersion;
 export const shiftDate = (date: string, days: number) => new Date(Date.parse(date + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 export const validDownloads = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
@@ -32,7 +34,7 @@ export function classifySense(appId: string, store: SenseStore, categories: stri
 }
 
 /** Same growth gates as the local v1.3 detector, applied to one combined series. */
-export function evaluateSense(history: SensePoint[], t: string, release: string | null): SenseEvaluation {
+export function evaluateSense(history: SensePoint[], t: string, release: string | null, ruleVersion: string = senseRuleVersion): SenseEvaluation {
   const values = new Map(history.filter(p => p.date <= t && validDownloads(p.downloads)).map(p => [p.date, p.downloads as number]));
   const x = (i: number): number | null => values.get(shiftDate(t, -i)) ?? null;
   const avg = (offsets: number[]) => { const v = offsets.map(x); return v.every(validDownloads) ? v.reduce((a, b) => a + b, 0) / v.length : null; };
@@ -46,15 +48,26 @@ export function evaluateSense(history: SensePoint[], t: string, release: string 
   const early = d !== null && earlyBase !== null && d >= 1000 && d >= (earlyVariant === "traction_two_day" ? 1.5 : 2) * earlyBase && d - earlyBase >= 500;
   const confirmedBase = B3 ?? short3 ?? x(2);
   const confirmedVariant = B3 !== null ? "ordinary" : short3 !== null ? "short_history" : "traction_three_day";
-  const confirmed = r !== null && d !== null && confirmedBase !== null && r >= 1000 && (confirmedVariant === "traction_three_day"
+  const confirmedGrowth = r !== null && d !== null && confirmedBase !== null && r >= 1000 && (confirmedVariant === "traction_three_day"
     ? d >= 1.5 * confirmedBase && d - confirmedBase >= 500 && d >= (x(1) ?? Infinity)
     : r >= 2 * confirmedBase && r - confirmedBase >= 500 && [0, 1, 2].filter(i => (x(i) ?? -1) >= 1.5 * confirmedBase).length >= 2 && d >= 1000 && d >= .8 * r);
-  const signal = confirmed ? "confirmed_momentum" : early ? "early_warning" : values.size === 1 && (d ?? 0) >= 1000 ? "launch_traction" : d === null || earlyBase === null || r === null || confirmedBase === null ? "insufficient_data" : "none";
-  const variant = confirmed ? confirmedVariant : early ? earlyVariant : null;
-  const baseline = confirmed ? confirmedBase : early ? earlyBase : null;
-  const value = confirmed && confirmedVariant !== "traction_three_day" ? r : d;
+  // A gap inside observed history is different from leading days before first traction.
+  const dates = [...values.keys()].sort();
+  const internalGap = (start: number, end: number) => range(start, end).some(i =>
+    x(i) === null && dates[0] < shiftDate(t, -i));
+  const gapAware = ruleVersion === senseRuleVersion;
+  const confirmedGap = gapAware && confirmedGrowth && B3 === null && internalGap(3, 10);
+  const earlyGap = gapAware && early && B1 === null && internalGap(1, 8);
+  const confirmed = confirmedGrowth && !confirmedGap;
+  const cleanEarly = early && !earlyGap;
+  const rebound = !confirmed && !cleanEarly && (confirmedGap || earlyGap);
+  const signal = confirmed ? "confirmed_momentum" : cleanEarly ? "early_warning" : rebound ? "rebound" : values.size === 1 && (d ?? 0) >= 1000 ? "launch_traction" : d === null || earlyBase === null || r === null || confirmedBase === null ? "insufficient_data" : "none";
+  const useThreeDays = confirmed || (rebound && confirmedGap);
+  const variant = useThreeDays ? confirmedVariant : early ? earlyVariant : null;
+  const baseline = useThreeDays ? confirmedBase : early ? earlyBase : null;
+  const value = useThreeDays && confirmedVariant !== "traction_three_day" ? r : d;
   const flags: string[] = [];
-  if (variant !== null && variant !== "ordinary") flags.push("short_history", "seasonality_unchecked");
+  if (variant !== null && variant !== "ordinary") flags.push(rebound ? "baseline_incomplete" : "short_history", "seasonality_unchecked");
   if (variant === "ordinary" && (confirmed ? s3 === null : s1 === null)) flags.push("seasonality_unchecked");
   if (release && [...values].some(([date, downloads]) => date < release && downloads > 0)) flags.push("downloads_precede_reported_release");
   let activityDate: string | null = null;
@@ -67,5 +80,12 @@ export function evaluateSense(history: SensePoint[], t: string, release: string 
   }
   const releaseAge = release && !Number.isNaN(Date.parse(release)) ? Math.floor((Date.parse(t) - Date.parse(release)) / 86400000) : null;
   if (releaseAge !== null && releaseAge < 0) flags.push("invalid_release_date");
-  return { date: t, signal, variant, latest: d, recentAverage: r, baseline, growth: baseline !== null && baseline > 0 && value !== null ? value / baseline : null, added: baseline !== null && value !== null ? value - baseline : null, activityDate, releaseAge, flags };
+  return { date: t, signal, ...(gapAware && (confirmed || cleanEarly) ? {confidence:"fresh" as const} : {}),
+    ...(rebound ? {weekAgo:{latest:x(7), recentAverage:avg([7,8,9])}} : {}), variant, latest: d, recentAverage: r, baseline, growth: baseline !== null && baseline > 0 && value !== null ? value / baseline : null, added: baseline !== null && value !== null ? value - baseline : null, activityDate, releaseAge, flags };
+}
+
+// Rank 2 is included by the indexed shortlist query for research and rechecked rows.
+export function senseReportRank(evaluation: SenseEvaluation) {
+  const ranks = {confirmed_momentum:0,early_warning:1,launch_traction:2,rebound:2,none:3,insufficient_data:4};
+  return Math.min(ranks[evaluation.signal], evaluation.rechecks?.length || evaluation.evidence?.events.length ? 2 : 4);
 }

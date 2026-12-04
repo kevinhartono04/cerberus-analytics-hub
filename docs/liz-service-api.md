@@ -162,3 +162,21 @@ management permissions.
 The deployment gate includes `tests/liz-game-registration.test.ts`, exercising the
 real registry against isolated storage mocks, including creation, attribution,
 validation, duplicates, and permission boundaries.
+
+## Connect Liz over remote MCP
+
+Add a remote MCP server named **Cerebral** with Streamable HTTP at
+`https://cerberus-analytics-spec-generator.vercel.app/api/mcp`.
+Select bearer-token authentication and bind Liz's existing Cerebral token from
+her secret store. For clients with a custom header field, set `Authorization`
+to `Bearer <existing Liz token>`. The endpoint accepts a configured bearer
+credential. Clients that require interactive OAuth need a separate integration.
+
+Connect and refresh the tool list. Call `list_games` without arguments to check
+the connection. The server exposes 17 tools for games, saved specs, and Sense.
+Use `create_game` with a verified lowercase key in `name`, numeric `appId`,
+and dotted `bundleId`. For Sense, check `sense_usage` and `sense_cache` first.
+Use `sense_start` to run collection, `sense_status` to poll, and `sense_report`
+to read result pages. Tool descriptions and input schemas are available through
+MCP discovery. Scope, attribution, request budgets and token rotation use the
+existing Cerebral service and reporting handlers.

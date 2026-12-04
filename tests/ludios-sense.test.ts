@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import vectors from "@/tests/fixtures/ludios-sense-detection.json";
-import { aggregateSenseHistory, classifySense, evaluateSense, shiftDate } from "@/lib/ludios-sense-detection";
+import { aggregateSenseHistory, classifySense, evaluateSense, legacySenseRuleVersion, shiftDate } from "@/lib/ludios-sense-detection";
 import { senseRequestSchema, type SensePoint } from "@/lib/ludios-sense-types";
 const t = "2026-09-28";
 const history = (base: number, recent: number[]): SensePoint[] => Array.from({length:28},(_,i) => ({ date: shiftDate(t,i-27), downloads: i < 28-recent.length ? base : recent[i-(28-recent.length)] }));
 describe("Ludios Sense combined detection", () => {
   it("matches the local detector on 60 reproducible baseline, gap, and short-history examples", () => {
     for (const vector of vectors) {
-      const e = evaluateSense(vector.history,t,"2026-07-31");
+      const e = evaluateSense(vector.history,t,"2026-07-31",legacySenseRuleVersion);
       expect({signal:e.signal,baseline:e.baseline,latest:e.latest,recent_average:e.recentAverage,growth_multiple:e.growth,added_downloads:e.added}).toEqual(vector.expected);
     }
   });
