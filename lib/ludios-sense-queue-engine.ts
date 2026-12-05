@@ -216,6 +216,8 @@ export class SenseQueueEngine {
         const parts=store==="ios"?[raw.iu,raw.au]:[raw.u],value=parts.every(validDownloads)?parts.reduce((a:number,b:number)=>a+b,0):null,key=`${id}:${country}:${date}`;
         if(normalized.has(key)&&normalized.get(key)!==value)throw new Error("Conflicting duplicate download observation");normalized.set(key,value);
       }
+      // All markets in this provider response were retrieved together.
+      const retrievedAt=this.services.now();
       for(const c of batch){
         // Cut excess retained history only in the candidate snapshot. Shared history
         // is merged at finalization and old report references remain immutable.
@@ -226,9 +228,9 @@ export class SenseQueueEngine {
         for(const country of next.filters.countries){
           c.app.histories[country] ??= {};
           for(let i=0;i<7;i++){const d=shiftDate(start,i),value=normalized.get(`${c.appId}:${country}:${d}`);if(validDownloads(value))c.app.histories[country]![d]=value;else delete c.app.histories[country]![d];}
-          c.app.historyWindows ??= {};c.app.historyWindows[country]=mergeHistoryWindows([...historyWindows(c.app,country),{start,end,at:this.services.now()}]);
+          c.app.historyWindows ??= {};c.app.historyWindows[country]=mergeHistoryWindows([...historyWindows(c.app,country),{start,end,at:retrievedAt}]);
         }
-        c.app.historyAt=this.services.now();
+        c.app.historyAt=retrievedAt;
         if(index+1>=weeks.length){c.app.backfilled=true;c.app.historyStart=shiftDate(s.watermark!,-27);c.app.historyEnd=s.watermark;}
         await this.services.persist(c.app);
       }
