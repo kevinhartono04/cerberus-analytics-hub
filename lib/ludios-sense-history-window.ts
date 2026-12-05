@@ -1,3 +1,4 @@
+import {packSenseHistorySql} from "./ludios-sense-history-transport";
 import {historyWindows,type StoredSenseHistory} from "./ludios-sense-history";
 import {shiftDate} from "./ludios-sense-detection";
 import type {SenseCountry} from "./ludios-sense-types";
@@ -14,7 +15,7 @@ export function selectSenseHistoryWindow(app:StoredSenseHistory,countries:SenseC
 // Fixed SQL with bound parameters: key, byte limit, countries, start, end.
 // Keep the original size guard before JSON parsing. Projection happens in Postgres,
 // not after transporting the whole blob. Old plain-country blobs remain readable.
-export const senseHistoryWindowSql=`SELECT cache_key,
+export const senseHistoryWindowSql=packSenseHistorySql(`SELECT cache_key,
  CASE WHEN octet_length(payload)<=$2 THEN (
   SELECT jsonb_build_object('format',4,'histories',coalesce((
    SELECT jsonb_object_agg(c.key,coalesce((SELECT jsonb_object_agg(d.key,d.value)
@@ -29,4 +30,4 @@ export const senseHistoryWindowSql=`SELECT cache_key,
    'countryHistory',doc->'countryHistory')::text
   FROM (SELECT payload::jsonb AS doc) source
  ) ELSE NULL END AS payload,octet_length(payload) AS payload_bytes,created_at,expires_at
- FROM tech_launch_readiness_cache WHERE cache_key=$1 LIMIT 1`;
+ FROM tech_launch_readiness_cache WHERE cache_key=$1 LIMIT 1`);

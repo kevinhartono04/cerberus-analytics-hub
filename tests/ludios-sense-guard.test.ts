@@ -53,3 +53,19 @@ it("enforces the per-step allowance inside a longer worker context",async()=>{
   expect(()=>countSenseRead("control")).not.toThrow();
  });
 });
+it("finishes the last reporting checkpoint inside the original job budget",async()=>{
+ const run=(await f.engine().start(filters))!;
+ const job=(await f.store.get(run.jobKey))!;
+ job.state.store="ios";
+ job.state.stores.ios.phase="finalize";
+ job.state.stores.ios.watermark=filters.date;
+ const spent=250*1024*1024-SENSE_STEP_RESERVATION+1;
+ await f.pg.query("UPDATE cerebral.sense_queue_jobs SET state=$2::jsonb,read_bytes=$3 WHERE job_key=$1",[run.jobKey,JSON.stringify(job.state),spent]);
+ const checkpoint=(await f.store.get(run.jobKey))!;
+ const result=await f.engine().advance(run.jobKey,false,checkpoint);
+ expect(result.status).toBe("completed");
+ expect(f.calls).toHaveLength(0);
+ const [budget]=(await f.pg.query<{charged_bytes:number}>("SELECT charged_bytes FROM cerebral.sense_transfer_budgets WHERE scope=$1",["job:"+run.jobKey])).rows;
+ expect(Number(budget.charged_bytes)).toBeGreaterThanOrEqual(spent);
+ expect(Number(budget.charged_bytes)).toBeLessThan(250*1024*1024);
+});

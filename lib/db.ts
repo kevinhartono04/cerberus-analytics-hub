@@ -1,4 +1,4 @@
-import {senseHistoryTransportSql} from "./ludios-sense-history-transport";
+import {senseHistoryTransportSql,decodeSenseHistoryTransport} from "./ludios-sense-history-transport";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -1252,7 +1252,8 @@ export async function getTechLaunchReadinessCache(cacheKey: string, maxBytes = 1
   if(options?.senseHistory){
     const window=options.senseHistory;
     const [row]=await sql.unsafe<Record<string,unknown>[]>(senseHistoryWindowSql,[cacheKey,maxBytes,window.countries,window.start,window.end]);
-    return map(row);
+    const record=map(row);
+    return record ? {...record,payload:decodeSenseHistoryTransport(record.payload)} : null;
   }
   if(options?.senseRanking){
     const [row]=await sql<Record<string,unknown>[]>`

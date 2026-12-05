@@ -129,14 +129,14 @@ export class SenseQueueStore {
       await summary(db,current);return current;
     });
   }
-  async batch(key:string,store:SenseStore,stage:"metadata"|"history"|"finalize"):Promise<QueueCandidate[]>{
+  async batch(key:string,store:SenseStore,stage:"metadata"|"history"|"finalize",limit:5|25=25):Promise<QueueCandidate[]>{
     const rows=stage==="history" ? await this.database.query(`WITH first AS (
       SELECT weeks,week_index FROM cerebral.sense_queue_candidates WHERE job_key=$1 AND store=$2 AND stage='history'
       ORDER BY week_index,jsonb_array_length(weeks),weeks::text,app_id COLLATE "C" LIMIT 1)
       SELECT c.app_id,c.store,c.payload,c.stage,c.weeks,c.week_index FROM cerebral.sense_queue_candidates c JOIN first f ON c.weeks=f.weeks AND c.week_index=f.week_index
       WHERE c.job_key=$1 AND c.store=$2 AND c.stage='history' ORDER BY c.app_id COLLATE "C" LIMIT 25`,[key,store]) :
       await this.database.query(`SELECT app_id,store,payload,stage,weeks,week_index FROM cerebral.sense_queue_candidates
-        WHERE job_key=$1 AND store=$2 AND stage=$3 ORDER BY CASE WHEN $3='metadata' THEN payload->>'metadataAt' END ASC NULLS FIRST,app_id COLLATE "C" LIMIT 25`,[key,store,stage]);
+        WHERE job_key=$1 AND store=$2 AND stage=$3 ORDER BY CASE WHEN $3='metadata' THEN payload->>'metadataAt' END ASC NULLS FIRST,app_id COLLATE "C" LIMIT $4`,[key,store,stage,limit]);
     return rows.map(candidate);
   }
   // Seed provenance from immutable live reports made before the evidence ledger existed.
