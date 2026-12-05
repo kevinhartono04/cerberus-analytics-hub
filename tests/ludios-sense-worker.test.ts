@@ -306,16 +306,18 @@ describe("server continuation without a browser",()=>{
  });
  afterEach(()=>vi.unstubAllEnvs());
  it("advances an existing checkpoint without calling start or resetting its counters",async()=>{
+  const checkpoint={key,readBytes:1234};queueGet.mockResolvedValueOnce(checkpoint);
   pendingContinuations.mockResolvedValue([{key,savedOnly:false}]);
   expect(await continuePendingSenseJobs()).toBe(1);
-  expect(queueAdvance).toHaveBeenCalledOnce();expect(queueAdvance).toHaveBeenCalledWith(key,false);
+  expect(queueAdvance).toHaveBeenCalledOnce();expect(queueAdvance).toHaveBeenCalledWith(key,false,checkpoint);
   expect(leases.size).toBe(0);
   expect(JSON.parse(records.get(key+":summary")!).requests).toBe(247);
  });
  it("preserves saved-only mode for derived reports",async()=>{
+  const checkpoint={key,readBytes:5678};queueGet.mockResolvedValueOnce(checkpoint);
   pendingContinuations.mockResolvedValue([{key,savedOnly:true}]);
   expect(await continuePendingSenseJobs()).toBe(1);
-  expect(queueAdvance).toHaveBeenCalledOnce();expect(queueAdvance).toHaveBeenCalledWith(key,true);
+  expect(queueAdvance).toHaveBeenCalledOnce();expect(queueAdvance).toHaveBeenCalledWith(key,true,checkpoint);
  });
  it("does nothing with no pending job or a disabled queue",async()=>{
   pendingContinuations.mockResolvedValue([]);expect(await continuePendingSenseJobs()).toBe(0);
