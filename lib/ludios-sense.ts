@@ -502,8 +502,9 @@ export async function startDailySense() {
 export async function advanceSense(key: string, savedOnly = false): Promise<SenseRunResponse> {
   if(queueEnabled()){
     const engine=await queueRuntime();
-    if(!await engine.store.get(key))throw Response.json({error:"Legacy scan remains paused; migrate it before continuing."},{status:409});
-    return engine.advance(key,savedOnly);
+    const checkpoint=await engine.store.get(key);
+    if(!checkpoint)throw Response.json({error:"Legacy scan remains paused; migrate it before continuing."},{status:409});
+    return engine.advance(key,savedOnly,checkpoint);
   }
   return measureSenseTransfer("step",()=>advanceMeasuredSense(key,savedOnly));
 }

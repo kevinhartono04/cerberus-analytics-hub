@@ -58,7 +58,7 @@ export async function queueFixture(){
       await pg.query("INSERT INTO cerebral.tech_launch_readiness_cache VALUES($1,$2,$3,$4) ON CONFLICT(cache_key) DO NOTHING",[app.historyRef,JSON.stringify(blob),"2026-01-01","2099-01-01"]);
       const [row]=await database.query(senseHistoryWindowSql.replace("FROM tech_launch_readiness_cache","FROM cerebral.tech_launch_readiness_cache"),[app.historyRef,256*1024,countries,shiftDate(end,-27),end]);
       if(Number(row.payload_bytes)>256*1024)throw new Error("Saved game history exceeds the safe storage limit");
-      const saved=JSON.parse(String(row.payload));
+      const saved=JSON.parse(decodeSenseHistoryTransport(String(row.payload)));
       return selectSenseHistoryWindow({...app,histories:saved.histories,historyWindows:saved.historyWindows ?? app.historyWindows,countryHistory:saved.countryHistory ?? app.countryHistory},countries,end);
     },
     async prefetchHistories(apps){

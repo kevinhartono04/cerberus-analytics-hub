@@ -42,7 +42,9 @@ it("round trips compact archival batches without changing values, gaps, coverage
  const key="sense:blob:v4:"+"a".repeat(64);
  const histories={US:Object.fromEntries(Array.from({length:118},(_,i)=>[shiftDate(end,i-117),i===0?0:i===5?null:12345.5])),JP:{},DE:{[end]:0}};
  delete histories.US[shiftDate(end,-50)];
- const payload={format:4,histories,historyWindows:{US:[{start:shiftDate(end,-117),end,at:"2026-11-13T00:00:00Z"}]},countryHistory:{DE:{start:end,end,at:"older"}}};
+ const ranges=[{start:shiftDate(end,-117),end,at:"2026-11-13T00:00:00Z"},
+  {start:end,end,at:"2026-11-14T10:23:02.037Z"}];
+ const payload={format:4,histories,historyWindows:{US:ranges,JP:ranges,DE:[]},countryHistory:{DE:{start:end,end,at:"older"}}};
  await pg.query("INSERT INTO tech_launch_readiness_cache VALUES($1,$2,$3,$4)",[key,JSON.stringify(payload),"2026-01-01","2099-01-01"]);
  const [packed]=await getSenseHistoryBatch([key],256*1024);
  expect(JSON.parse(decodeSenseHistoryTransport(packed.payload))).toEqual(payload);

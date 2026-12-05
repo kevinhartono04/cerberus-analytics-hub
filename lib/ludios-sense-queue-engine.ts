@@ -2,7 +2,7 @@ import {collectSenseEvidence,hasEvidenceFor,mergeAssessments,savedAssessment} fr
 import type {StoredSenseHistory} from "./ludios-sense-history";
 import {mergeSignalOrigins,trackSenseSignals} from "./ludios-sense-recheck";
 import {senseDiscoveryCategory,senseDiscoveryVersion} from "./ludios-sense-discovery";
-import {SenseTransferGuard,SENSE_STEP_LIMIT} from "./ludios-sense-guard";
+import {SenseTransferGuard,SENSE_STEP_LIMIT,SENSE_TAIL_STEP_LIMIT,SENSE_STEP_RESERVATION} from "./ludios-sense-guard";
 import {createHash,randomUUID} from "node:crypto";
 import {aggregateSenseHistory,classifySense,evaluateSense,legacySenseRuleVersion,senseRuleVersion,shiftDate,validDownloads} from "./ludios-sense-detection";
 import {historyWindows,mergeCountryHistory,mergeHistoryWindows,requiredHistoryWeeks} from "./ludios-sense-history";
@@ -75,17 +75,21 @@ export class SenseQueueEngine {
       return payload;
     });
   }
-  async advance(key:string,savedOnly=false){
+  async advance(key:string,savedOnly=false,checkpoint?:QueueJob){
     return measureSenseTransfer("queue_step",async()=>{
       const readStart=senseReadBytes(),token=randomUUID(),guard=new SenseTransferGuard(this.store.database),started=Date.now();
       let reserved=false,failed=false,progressed:boolean|null=false,resetLimit=()=>{};
       try{
-        const permit=await guard.reserve(key,token);
+        const ios=checkpoint?.state.stores.ios;
+        const smallFinalStep=!!(checkpoint && checkpoint.key===key && checkpoint.state.store==="ios" &&
+          ios?.phase==="finalize" && ios.history-ios.reports<=25 &&
+          checkpoint.readBytes>=QUEUE_RUN_LIMIT-2*SENSE_STEP_RESERVATION);
+        const permit=await guard.reserve(key,token,smallFinalStep);
         if(!permit.reserved){
           if(permit.reason){console.error("[ludios-sense]",JSON.stringify({event:"safety_stop",scan:key.slice(-8),reason:permit.reason}));return queueProgress(await this.store.pause(key,true,permit.reason));}
           return this.progress(key);
         }
-        reserved=true;resetLimit=limitSenseStepReads(readStart,SENSE_STEP_LIMIT);
+        reserved=true;resetLimit=limitSenseStepReads(readStart,smallFinalStep ? SENSE_TAIL_STEP_LIMIT : SENSE_STEP_LIMIT);
         const externalPause=await this.services.readCache<boolean>(key+":paused",1024);
         if(externalPause){progressed=null;return queueProgress(await this.store.pause(key,true));}
         const current=await this.store.claim(key,token);
@@ -103,7 +107,7 @@ export class SenseQueueEngine {
           else if(state.phase==="metadata"){const batch=await this.metadata(current,next);changes.push(...batch.changes);shared.push(...batch.shared);}
           else if(state.phase==="history")changes.push(...await this.history(current,next));
           else if(state.phase==="finalize"){
-            const batch=await this.finalize(current,next);changes.push(...batch.changes);shared.push(...batch.shared);
+            const batch=await this.finalize(current,next,smallFinalStep);changes.push(...batch.changes);shared.push(...batch.shared);
           }
           next.retry=0;delete next.retryAt;if(next.result?.coverageComplete!==false)delete next.error;
         }catch(error){
@@ -237,9 +241,9 @@ export class SenseQueueEngine {
     next.result ??= {filters:next.filters,generatedAt:this.services.now(),watermarks:{},errors:[],coverageComplete:true,ruleVersion:next.ruleVersion ?? legacySenseRuleVersion};
     for(const store of stores)if(next.stores[store].watermark)next.result.watermarks[store]=next.stores[store].watermark;
   }
-  private async finalize(job:QueueJob,next:QueueState){
+  private async finalize(job:QueueJob,next:QueueState,smallFinalStep=false){
     this.beginResult(next);
-    const store=next.store,s=next.stores[store],batch=await this.store.batch(job.key,store,"finalize");
+    const store=next.store,s=next.stores[store],batch=await this.store.batch(job.key,store,"finalize",smallFinalStep ? 5 : 25);
     const changes:QueueChange[]=[],shared:SharedChange[]=[];
     if(!batch.length){
       s.phase="done";
