@@ -34,9 +34,15 @@ export function createLizMcpServer(authorization: string) {
 
   async function result(pending: Promise<Response>): Promise<CallToolResult> {
     const response = await pending;
-    const text = response.status >= 500
-      ? JSON.stringify({ error: "Cerebral operation failed", status: response.status })
-      : await response.text();
+    let text = response.status >= 500 ? "Cerebral operation failed" : await response.text();
+    if (!response.ok) {
+      let error = text || "Cerebral operation failed";
+      try {
+        const body = JSON.parse(text);
+        if (typeof body?.error === "string") error = body.error;
+      } catch { /* Some saved-report handlers return a plain-text reason. */ }
+      text = JSON.stringify({ error, status: response.status });
+    }
     return { isError: !response.ok, content: [{ type: "text", text }] };
   }
 

@@ -4,8 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { POST } from "@/app/api/mcp/route";
+import { getSenseProgress } from "@/lib/ludios-sense";
 import { addGame } from "@/lib/game-registry";
 
+vi.mock("@/lib/ludios-sense", async original => ({...await original<typeof import("@/lib/ludios-sense")>(),getSenseProgress:vi.fn()}));
 vi.mock("@/lib/game-registry", () => ({ registeredGames: vi.fn(async () => []), addGame: vi.fn() }));
 const token = "liz_" + "a".repeat(43);
 const url = new URL("https://example.test/api/mcp");
@@ -42,6 +44,9 @@ it("negotiates with an MCP client, discovers Liz's capabilities, and calls the a
     const result = await client.callTool({ name: "create_game", arguments: args });
     expect(result.isError).toBe(false);
     expect(addGame).toHaveBeenCalledWith(expect.objectContaining(args), "service:liz");
+    vi.mocked(getSenseProgress).mockRejectedValueOnce(new Response("Scan not found", {status:404}));
+    const missing = await client.callTool({name:"sense_status",arguments:{jobKey:"sense:v1:"+"a".repeat(64)}});
+    expect(missing).toMatchObject({isError:true,content:[{type:"text",text:JSON.stringify({error:"Scan not found",status:404})}]});
     const invalid = await client.callTool({ name: "create_game", arguments: {} });
     expect(invalid.isError).toBe(true);
     expect(addGame).toHaveBeenCalledTimes(1);
