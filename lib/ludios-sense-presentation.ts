@@ -8,13 +8,18 @@ export function senseTableGenres(games: SenseGame[]): string {
     .filter(Boolean)))].join(" · ");
 }
 
+export function senseIdentity(store: SenseGame["store"], appId: string, unifiedAppId?: string | null) {
+  return { listingKey: `${store}:${appId}`, gameKey: unifiedAppId ? `unified:${unifiedAppId}` : null };
+}
+
 /** Only Sensor Tower's verified unified IDs can join store apps; never guess from names. */
 export function groupSenseGames(games: SenseGame[], unifiedIds: Record<string,string|null> = {}) {
   const groups = new Map<string,SenseGame[]>();
   for (const game of games) {
     const storeKey = `${game.store}:${game.appId}`;
     const unified = game.unifiedAppId ?? unifiedIds[storeKey];
-    const key = unified ? `unified:${unified}` : storeKey;
+    const { gameKey, listingKey } = senseIdentity(game.store, game.appId, unified);
+    const key = gameKey ?? listingKey;
     const members = groups.get(key) ?? [];
     members.push(game); groups.set(key,members);
   }
