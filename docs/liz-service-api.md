@@ -86,6 +86,24 @@ header. No additional token or environment variable is required.
 | `/api/ludios-sense/game` | `{ "jobKey": "...", "generatedAt": "...", "store": "ios", "appId": "..." }` | Read chart history for a reported game |
 | `/api/ludios-sense/icons` | `{ "jobKey": "...", "store": "ios", "appIds": ["..."] }` | Read icons for games in the saved report |
 
+To attach a store icon to a Slack recommendation, call the existing
+`sense_icons` tool with the saved `jobKey`, `store`, a single listing ID in
+`appIds`, and `"format":"bytes"`. Decode `image.data` from base64 and use
+the resulting JPEG in the report. `image.byteLength` and `image.sha256` let
+the consumer verify the file. This works through the Cerebral connection.
+The same POST endpoint accepts `Accept: image/jpeg` with that body for a raw
+JPEG. Cerebral caches each thumbnail for 30 days by source artwork URL.
+If the icon is missing or unsupported, keep the recommendation and store link.
+
+Every saved report row includes `listingKey` and `gameKey`. The default
+metadata response from `sense_icons` also returns both under `identities[appId]`.
+After a confirmed Slack delivery, retain both keys for each published pick.
+An equal listing key identifies the same store listing. Equal non-null game keys
+identify the same Sensor Tower game, including across stores. For older picks,
+look up the listing in its original saved report. When one side lacks a game key
+and the listings differ, verify the possible match before suppressing a pick.
+Only confirmed Slack deliveries establish which games Liz already recommended.
+
 Dates must be valid ISO dates no later than today in Jakarta. Supported countries:
 US, JP, CA, RU, DE, AU, GB. Supply at least one. Store is `ios` or `android`.
 

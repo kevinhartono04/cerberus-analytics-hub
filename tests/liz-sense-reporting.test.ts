@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ human: vi.fn(), internal: vi.fn(), start: vi.fn(), progress: vi.fn(), page: vi.fn(), worker: vi.fn(), paused: vi.fn(), estimate: vi.fn(), cache: vi.fn(), game: vi.fn(), recent: vi.fn(), icons: vi.fn(), queueGet: vi.fn() }));
+const mocks = vi.hoisted(() => ({ human: vi.fn(), internal: vi.fn(), start: vi.fn(), progress: vi.fn(), page: vi.fn(), worker: vi.fn(), paused: vi.fn(), estimate: vi.fn(), cache: vi.fn(), game: vi.fn(), recent: vi.fn(), icons: vi.fn(), bytes: vi.fn(), queueGet: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ requireCurrentAppUser: mocks.human, assertInternalAppUser: mocks.internal, jsonError: (e: unknown) => e instanceof Response ? e : Response.json({error:"Unexpected error"},{status:500}) }));
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: vi.fn() }));
 vi.mock("@/lib/ludios-sense", () => ({ startSense: mocks.start, getSenseProgress: mocks.progress, getSenseReportPage: mocks.page, runSenseWorker: mocks.worker, setSensePaused: mocks.paused, estimateSense: mocks.estimate, getCachedSense: mocks.cache, getSenseGame: mocks.game, getSenseWatchlist: mocks.recent }));
+vi.mock("@/lib/ludios-sense-icon-bytes", () => ({getSenseIconBytes:mocks.bytes}));
 vi.mock("@/lib/ludios-sense-icons", () => ({ getSenseIcons: mocks.icons }));
 vi.mock("@/lib/ludios-sense-queue-types", () => ({ queueEnabled: () => true }));
 vi.mock("@/lib/ludios-sense-queue-runtime", () => ({ senseQueueRuntime: () => ({store:{get:mocks.queueGet}}) }));
@@ -31,7 +32,7 @@ beforeEach(() => {
  vi.spyOn(console,"info").mockImplementation(()=>{});
  mocks.human.mockRejectedValue(Response.json({error:"Unauthorized"},{status:401}));
  mocks.start.mockResolvedValue(progress);mocks.progress.mockResolvedValue(progress);
- mocks.page.mockResolvedValue({games:[],page:0,pageCount:1});
+ mocks.page.mockResolvedValue({result:{games:[]},page:0,pageCount:1});
  mocks.estimate.mockResolvedValue({estimatedRequests:10});mocks.cache.mockResolvedValue(null);
  mocks.recent.mockResolvedValue([]);mocks.game.mockResolvedValue({history:[]});
  mocks.queueGet.mockResolvedValue({state:{}});
@@ -59,6 +60,36 @@ describe("Liz Sense reporting access",()=>{
   expect((await report(request({jobKey,generatedAt,page:0}))).status).toBe(200);
   expect(mocks.page).toHaveBeenCalledWith(jobKey,generatedAt,0,undefined,"all");
   expect(mocks.human).not.toHaveBeenCalled();expect(mocks.internal).not.toHaveBeenCalled();
+ });
+ it("exposes stable keys on old report rows and never links by title alone",async()=>{
+  mocks.page.mockResolvedValue({result:{games:[
+    {appId:"12",store:"ios",name:"Game",unifiedAppId:"verified"},
+    {appId:"game.android",store:"android",name:"Game",unifiedAppId:"verified"},
+    {appId:"unrelated",store:"android",name:"Game"},
+  ]}});
+  const page=await (await report(request({jobKey,generatedAt}))).json();
+  expect(page.result.games.map((g:{listingKey:string;gameKey:string|null})=>[g.listingKey,g.gameKey]))
+    .toEqual([["ios:12","unified:verified"],["android:game.android","unified:verified"],["android:unrelated",null]]);
+ });
+ it("serves JSON bytes to Liz and raw JPEGs to REST clients for a single report listing",async()=>{
+  const args={jobKey,store:"ios",appIds:["12"],format:"bytes"};
+  mocks.progress.mockResolvedValue({result:{generatedAt,filters}});
+  mocks.game.mockResolvedValue({appId:"12",store:"ios"});
+  mocks.icons.mockResolvedValue({icons:{"12":"https://is1-ssl.mzstatic.com/icon"},unifiedIds:{"12":"abc"},requests:0});
+  const bytes=Buffer.from([255,216,255,217]);
+  mocks.bytes.mockResolvedValue({mimeType:"image/jpeg",byteLength:bytes.length,sha256:"example",data:bytes.toString("base64")});
+  const json=await (await icons(request(args))).json();
+  expect(json.identities["12"]).toEqual({listingKey:"ios:12",gameKey:"unified:abc"});
+  expect(json.image.data).toEqual(bytes.toString("base64"));
+  const raw=request(args);raw.headers.set("accept","image/jpeg");
+  const result=await icons(raw);
+  expect(result.headers.get("content-type")).toBe("image/jpeg");
+  expect(Buffer.from(await result.arrayBuffer())).toEqual(bytes);
+  mocks.bytes.mockClear();
+  expect((await icons(request({...args,appIds:["12","13"]}))).status).toBe(400);
+  mocks.game.mockRejectedValue(new Response(null,{status:404}));
+  expect((await icons(request(args))).status).toBe(400);
+  expect(mocks.bytes).not.toHaveBeenCalled();
  });
  it("allows cached reports, watchlist and game detail reads",async()=>{
   expect((await cache(request(filters))).status).toBe(200);

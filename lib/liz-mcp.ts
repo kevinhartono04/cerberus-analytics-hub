@@ -79,8 +79,8 @@ export function createLizMcpServer(authorization: string) {
   tool("sense_game", "Read chart history for a store listing in a report.", job.extend({
     store, appId, generatedAt: z.string().datetime().optional(),
   }), args => sense(game, args), true);
-  tool("sense_icons", "Get icons for selected listings in a saved report.", job.extend({
-    store, appIds: z.array(appId).min(1).max(100),
+  tool("sense_icons", "Get store icon URLs and verified game identities. Set format to bytes with one appId for a cached JPEG in image.data (base64). Match listings by listingKey or by equal non-null gameKey across stores.", job.extend({
+    store, appIds: z.array(appId).min(1).max(100), format: z.enum(["metadata", "bytes"]).optional(),
   }), args => sense(icons, args));
   return server;
 }
